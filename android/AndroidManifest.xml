@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.linconsole.controller"
-    android:versionCode="3"
-    android:versionName="1.1.0">
+    android:versionCode="4"
+    android:versionName="1.1.1">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
 
@@ -16,7 +16,7 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.LinConsole.FullScreen"
         android:hardwareAccelerated="true"
         android:allowBackup="true"
         android:usesCleartextTraffic="true">

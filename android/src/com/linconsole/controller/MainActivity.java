@@ -10,10 +10,15 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -29,14 +34,14 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private RemoteView remote;
     private TextView statusText, hudText, ipText;
     private EditText pinEdit, ipEdit;
-    private Button connectBtn, motionBtn, vibBtn;
+    private Button connectBtn, motionBtn, vibBtn, fullBtn;
     private LinearLayout consoleList;
     private SensorManager sensorManager;
     private WifiManager.MulticastLock multicastLock;
     private android.os.Vibrator vibrator;
     private final Handler handler = new Handler();
 
-    private boolean motionEnabled = true, vibEnabled = true;
+    private boolean motionEnabled = true, vibEnabled = true, fullscreenEnabled = true;
     private int currentSport = 1;
     private double tiltX, tiltY, yaw, pitch, roll, pointerX, pointerY;
     private double gx, gy, gz;
@@ -49,6 +54,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private static final String DEVICE_KEY = "device_id";
     private static final String PIN_KEY = "last_pin";
     private static final String IP_KEY = "last_ip";
+    private static final String FULL_KEY = "fullscreen";
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -57,6 +63,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
         getWindow().setNavigationBarColor(Color.rgb(8, 12, 26));
 
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        fullscreenEnabled = prefs.getBoolean(FULL_KEY, true);
+        applyFullScreen();
         String deviceId = prefs.getString(DEVICE_KEY, "");
         if (deviceId.isEmpty()) {
             deviceId = "LC-WII-" + Long.toHexString(System.currentTimeMillis() & 0xffffff).toUpperCase();
@@ -67,6 +75,15 @@ public final class MainActivity extends Activity implements SensorEventListener 
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(8, 12, 26));
         setContentView(root);
+        // Keep the header clear of a display cutout / punch-hole camera in edge-to-edge mode
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = 0;
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                top = insets.getDisplayCutout().getSafeInsetTop();
+            }
+            root.setPadding(0, fullscreenEnabled ? top : 0, 0, 0);
+            return insets;
+        });
 
         // Header
         LinearLayout header = row();
@@ -138,6 +155,20 @@ public final class MainActivity extends Activity implements SensorEventListener 
         ipRow.addView(ipEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(ipRow);
 
+        // Temporarily reveal system bars on older Android while typing, so the keyboard never covers inputs
+        View.OnFocusChangeListener inputFocus = (v, hasFocus) -> {
+            if (Build.VERSION.SDK_INT < 30 && fullscreenEnabled) {
+                if (hasFocus) {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                } else {
+                    applyFullScreen();
+                }
+            }
+        };
+        pinEdit.setOnFocusChangeListener(inputFocus);
+        ipEdit.setOnFocusChangeListener(inputFocus);
+
         // HUD from console
         hudText = new TextView(this);
         hudText.setBackgroundColor(Color.rgb(12, 20, 36));
@@ -182,14 +213,28 @@ public final class MainActivity extends Activity implements SensorEventListener 
         LinearLayout bottom = row();
         bottom.setBackgroundColor(Color.rgb(14, 22, 40));
         bottom.setPadding(10, 6, 10, 8);
+        fullBtn = btn("FULL: " + (fullscreenEnabled ? "ON" : "OFF"), Color.rgb(235, 165, 55));
         motionBtn = btn("MOTION: ON", Color.rgb(60, 175, 235));
         vibBtn = btn("VIBRATE: ON", Color.rgb(175, 110, 235));
         Button discBtn = btn("DISCONNECT", Color.rgb(220, 75, 95));
+        for (Button barBtn : new Button[]{fullBtn, motionBtn, vibBtn, discBtn}) {
+            barBtn.setTextSize(10.5f);
+            barBtn.setPadding(2, 5, 2, 5);
+            barBtn.setMinWidth(0);
+        }
+        bottom.addView(fullBtn, rowParam());
         bottom.addView(motionBtn, rowParam());
         bottom.addView(vibBtn, rowParam());
         bottom.addView(discBtn, rowParam());
         root.addView(bottom);
 
+        fullBtn.setOnClickListener(v -> {
+            fullscreenEnabled = !fullscreenEnabled;
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(FULL_KEY, fullscreenEnabled).apply();
+            fullBtn.setText("FULL: " + (fullscreenEnabled ? "ON" : "OFF"));
+            applyFullScreen();
+            root.requestApplyInsets();
+        });
         connectBtn.setOnClickListener(v -> attemptConnect());
         motionBtn.setOnClickListener(v -> {
             motionEnabled = !motionEnabled;
@@ -257,6 +302,46 @@ public final class MainActivity extends Activity implements SensorEventListener 
         handler.post(stateLoop);
     }
 
+    /** Immersive edge-to-edge full screen (API 21+), toggleable from the bottom bar. */
+    private void applyFullScreen() {
+        Window w = getWindow();
+        if (w == null) return;
+        View decor = w.getDecorView();
+        if (fullscreenEnabled) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController c = w.getInsetsController();
+                if (c != null) {
+                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+        } else {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController c = w.getInsetsController();
+                if (c != null) c.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+            } else {
+                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            }
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && fullscreenEnabled) applyFullScreen();
+    }
+
     private void attemptConnect() {
         String ip = ipEdit.getText().toString().trim();
         String pin = pinEdit.getText().toString().trim();
@@ -311,6 +396,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onResume() {
         super.onResume();
+        applyFullScreen();
         try { if (multicastLock != null && !multicastLock.isHeld()) multicastLock.acquire(); } catch (Exception ignored) {}
         if (sensorManager != null) {
             register(Sensor.TYPE_ROTATION_VECTOR);

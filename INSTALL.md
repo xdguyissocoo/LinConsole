@@ -55,7 +55,7 @@ Or via ADB: `adb install -r LinConsole-Android.apk`
 
 Permissions: *Internet / Wi-Fi info*, *Change Wi-Fi multicast state*, *Vibrate*, *Keep screen on*. All communication stays on your local network.
 
-The app is **locked to portrait** and displays a tall **vertical Wii Remote** with:
+The app is **locked to portrait and runs in true full screen (immersive edge-to-edge, status/navigation bars hidden)** by default. Swipe from a screen edge to briefly reveal the Android bars, or tap **FULL: ON/OFF** in the bottom bar to toggle full screen (your choice is remembered). A display cutout / punch-hole is avoided automatically. It displays a tall **vertical Wii Remote** with:
 - **IR sensor bar** at the top tip (glowing red LEDs)
 - **Live 3D motion-tracking panel**: rotating wireframe of the remote showing roll/pitch/yaw, plus a virtual **IR pointer crosshair** on a mini TV screen
 - **Live swing arc trail** when you swing the phone
@@ -129,7 +129,7 @@ Both Android apps (`com.linconsole.controller` and `com.linconsole.mobile`) have
 
 **No sound:** press `M` on Linux or the sound toggle on Mobile; check the OS mixer.
 
-**Fullscreen / resolution:** press `F11` on Linux; on Wayland, exclusive fullscreen may be restricted by the desktop environment, but windowed mode works.
+**Fullscreen / resolution:** the Remote app starts in full screen; use **FULL: ON/OFF** in its bottom bar (or swipe from the screen edge) to show/hide Android system bars. On Linux press `F11`; on Wayland, exclusive fullscreen may be restricted by the desktop environment, but windowed mode works.
 
 ---
 

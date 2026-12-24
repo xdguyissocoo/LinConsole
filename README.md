@@ -7,7 +7,7 @@ LinConsole v1.1.0 is **LinSports 3D only** (Tennis, Bowling, Boxing) powered by 
 | App | Platform | What it does |
 | --- | --- | --- |
 | **LinConsole Desktop** (`LinConsole-Linux.zip`) | Linux PC | Full-screen **3D LinSports** console (Tennis / Bowling / Boxing), fixed bidirectional LAN discovery & pairing |
-| **LinConsole Remote** (`LinConsole-Android.apk`) | Android phone (portrait) | **Vertical Wii Remote** for the Linux console: 3D orientation wireframe, virtual IR pointer, tilt + swing/punch/throw motion tracking over local Wi-Fi |
+| **LinConsole Remote** (`LinConsole-Android.apk`) | Android phone (portrait, full screen) | **Vertical Wii Remote** for the Linux console: 3D orientation wireframe, virtual IR pointer, tilt + swing/punch/throw motion tracking over local Wi-Fi |
 | **LinConsole Mobile** (`LinConsole-Mobile.apk`) | Android phone (portrait) | **Mobile-only mode** — plays the same 3D LinSports natively on your phone with touch + tilt + motion, no PC or pairing required |
 
 📖 **Full installation, pairing & troubleshooting guide:** [INSTALL.md](INSTALL.md)

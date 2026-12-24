@@ -22,8 +22,9 @@ Controller setup (Linux + vertical Wii Remote):
   1. Start LinConsole on your Linux PC (it opens full-screen automatically).
   2. Note the 6-digit PIN and the PC LAN IP(s) shown on the console home screen.
   3. Install LinConsole-Android.apk on your phone (same Wi-Fi/LAN, portrait mode).
-  4. Open LinConsole Remote -> tap the discovered console (or type the exact PC IP)
-     and enter the 6-digit PIN. Status turns green when paired; tokens auto-rejoin.
+  4. Open LinConsole Remote (portrait full screen; swipe edge or tap FULL to toggle)
+     -> tap the discovered console (or type the exact PC IP) and enter the 6-digit PIN.
+     Status turns green when paired; tokens auto-rejoin.
   5. Choose TENNIS / BOWLING / BOXING on the remote (or press 1 / 2 / 3) and play
      with tilt, point-to-aim IR pointer and swing/punch/throw motion tracking!
 
