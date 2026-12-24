@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LinConsole
+Comment=Living-room game console with phone motion controller
+Exec=run-linconsole.sh
+Path=.
+Icon=utilities-games
+Terminal=false
+Categories=Game;
+StartupNotify=false

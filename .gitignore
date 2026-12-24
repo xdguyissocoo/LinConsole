@@ -1,0 +1,6 @@
+*.class
+android/keystore/
+android/build/
+desktop/build/
+desktop/dist/
+.DS_Store

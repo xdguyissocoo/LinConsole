@@ -1,0 +1,5 @@
+Manifest-Version: 1.0
+Main-Class: com.linconsole.desktop.LinConsole
+Implementation-Title: LinConsole
+Implementation-Version: 1.0.0
+
