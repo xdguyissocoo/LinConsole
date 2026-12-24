@@ -1,14 +1,14 @@
-package com.linconsole.desktop.games;
+package com.linconsole.core.games;
 
-import com.linconsole.desktop.ConsoleContext;
-import com.linconsole.desktop.ControllerState;
-import com.linconsole.desktop.Game;
-import com.linconsole.desktop.Protocol;
-import com.linconsole.desktop.RenderUtils;
+import com.linconsole.core.GameContext;
+import com.linconsole.core.ControllerInput;
+import com.linconsole.core.Buttons;
+import com.linconsole.core.Keys;
+import com.linconsole.core.Game;
+import com.linconsole.core.GCanvas;
+import com.linconsole.core.Color;
+import com.linconsole.core.Gfx;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -98,8 +98,8 @@ public final class KartRacerGame implements Game {
         }
     }
 
-    @Override public void init(ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height; scale = Math.min(w, h) / 720.0;
+    @Override public void init(GameContext ctx) {
+        w = ctx.width(); h = ctx.height(); scale = Math.min(w, h) / 720.0;
         buildTrack();
         countdown = 3.6; time = 0; finished = false; finishPlace = 0;
         steerSmooth = 0; cameraShake = 0; flash = 0;
@@ -124,29 +124,29 @@ public final class KartRacerGame implements Game {
         ctx.hud(title(), "3 LAPS - Get ready!", controlHint());
     }
 
-    private void useItem(ConsoleContext ctx) {
+    private void useItem(GameContext ctx) {
         if (player.item == 0 || finished || countdown > 0) return;
         int it = player.item; player.item = 0;
         if (it == 1) {
             player.boost = 2.2;
-            ctx.sound.boost(); ctx.buzzAll(180);
+            ctx.sound("boost"); ctx.buzzAll(180);
             banner = "TURBO BOOST!"; bannerTimer = 0.8;
         } else if (it == 2) {
             Projectile p = new Projectile();
             p.pos = player.pos + 400; p.x = player.x; p.speed = MAX_SPEED * 1.9; p.fromPlayer = true;
             projectiles.add(p);
-            ctx.sound.boost();
+            ctx.sound("boost");
             banner = "SHELL FIRED!"; bannerTimer = 0.6;
         } else {
             Banana b = new Banana(); b.pos = player.pos - 300; b.x = player.x;
             bananas.add(b);
-            ctx.sound.menu();
+            ctx.sound("menu");
             banner = "BANANA DROPPED!"; bannerTimer = 0.6;
         }
     }
 
-    @Override public void update(double dt, ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height; scale = Math.min(w, h) / 720.0;
+    @Override public void update(double dt, GameContext ctx) {
+        w = ctx.width(); h = ctx.height(); scale = Math.min(w, h) / 720.0;
         time += dt;
         if (bannerTimer > 0) bannerTimer -= dt;
         if (cameraShake > 0) cameraShake -= dt;
@@ -155,12 +155,12 @@ public final class KartRacerGame implements Game {
         // Controller / keyboard input
         double steer = 0;
         boolean brake = keyBrake, useItem = false, drift = false;
-        for (ControllerState c : ctx.controllers) {
+        for (ControllerInput c : ctx.controllers()) {
             if (!c.connected) continue;
             steer += c.steer();
-            if (c.pressed(Protocol.BTN_B | Protocol.BTN_DOWN)) brake = true;
-            if (c.justPressed(Protocol.BTN_A)) useItem = true;
-            ControllerState.MotionEvent m;
+            if (c.pressed(Buttons.BTN_B | Buttons.BTN_DOWN)) brake = true;
+            if (c.justPressed(Buttons.BTN_A)) useItem = true;
+            ControllerInput.MotionEvent m;
             while ((m = c.pollMotion()) != null) {
                 if ("SHAKE".equals(m.type) || "SWING".equals(m.type)) drift = true;
                 else if ("TAP".equals(m.type)) useItem = true;
@@ -170,11 +170,11 @@ public final class KartRacerGame implements Game {
                 if ("A".equals(ev[0]) || "ITEM".equals(ev[0])) useItem = true;
                 else if ("RESTART".equals(ev[0])) init(ctx);
             }
-            if (c.justPressed(Protocol.BTN_HOME)) { ctx.goHome(); return; }
+            if (c.justPressed(Buttons.BTN_HOME)) { ctx.goHome(); return; }
         }
         if (keyLeft) steer -= 1;
         if (keyRight) steer += 1;
-        steer = RenderUtils.clamp(steer, -1, 1);
+        steer = Gfx.clamp(steer, -1, 1);
         steerSmooth += (steer - steerSmooth) * Math.min(1, dt * 9);
         if (useItem) useItem(ctx);
 
@@ -182,8 +182,8 @@ public final class KartRacerGame implements Game {
             double before = Math.ceil(countdown);
             countdown -= dt;
             double after = Math.ceil(countdown);
-            if (after != before && after > 0) ctx.sound.countdown(false);
-            if (countdown <= 0) { ctx.sound.countdown(true); banner = "GO!"; bannerTimer = 0.9; }
+            if (after != before && after > 0) ctx.sound("countdown", false);
+            if (countdown <= 0) { ctx.sound("countdown", true); banner = "GO!"; bannerTimer = 0.9; }
             ctx.hud(title(), "Lap 1/3   Position 3/6", "Countdown... " + Math.max(0, Math.ceil(countdown)));
             return;
         }
@@ -202,12 +202,12 @@ public final class KartRacerGame implements Game {
         if (brake) player.speed -= BRAKE * dt;
         else player.speed += ACCEL * dt * (player.boost > 0 ? 1.6 : 1.0);
         if (Math.abs(player.x) > 1.0) player.speed -= OFFROAD_DECEL * dt;
-        player.speed = RenderUtils.clamp(player.speed, 0, maxSp);
+        player.speed = Gfx.clamp(player.speed, 0, maxSp);
         // Centrifugal drift on curves
         player.x -= cur.curve * (player.speed / MAX_SPEED) * (player.speed / MAX_SPEED) * dt * 0.62;
         player.x += steerSmooth * dt * 1.75 * grip;
         if (player.speed < 1500) player.x += steerSmooth * dt * 0.55;
-        player.x = RenderUtils.clamp(player.x, -2.1, 2.1);
+        player.x = Gfx.clamp(player.x, -2.1, 2.1);
 
         double prevPos = player.pos;
         player.pos += player.speed * dt;
@@ -218,12 +218,12 @@ public final class KartRacerGame implements Game {
                 finishPlace = 1;
                 for (Racer r : ai) if (r.lap >= 3 && r.pos > player.pos) finishPlace++;
                 banner = "FINISH! POSITION " + finishPlace; bannerTimer = 999;
-                ctx.sound.score(); ctx.buzzAll(350);
+                ctx.sound("score"); ctx.buzzAll(350);
                 if (bestLap == 0 || time < bestLap) bestLap = (int) time;
                 ctx.setBest("best.kart", Math.min(finishPlace, ctx.getBest("best.kart", 99)));
             } else {
                 banner = "LAP " + (player.lap + 1) + "/3"; bannerTimer = 1.4;
-                ctx.sound.score();
+                ctx.sound("score");
             }
         }
 
@@ -235,13 +235,13 @@ public final class KartRacerGame implements Game {
                 if (p.kind == 1 && Math.abs(p.x - player.x) < 0.36 && player.item == 0) {
                     p.taken = true;
                     player.item = 1 + (int) (Math.random() * 3);
-                    ctx.sound.score(); ctx.buzzAll(60);
+                    ctx.sound("score"); ctx.buzzAll(60);
                     banner = "ITEM: " + (player.item == 1 ? "TURBO" : player.item == 2 ? "SHELL" : "BANANA");
                     bannerTimer = 0.8;
                 } else if (p.kind == 2 && Math.abs(p.x - player.x) < 0.28) {
                     p.taken = true;
                     player.speed = Math.min(maxSp, player.speed + 350);
-                    ctx.sound.menu();
+                    ctx.sound("menu");
                 }
             }
         }
@@ -254,7 +254,7 @@ public final class KartRacerGame implements Game {
             double sp = r.targetSpeed * (1 + rubber) * (r.hit ? 0.45 : 1.0);
             r.speed += (sp - r.speed) * Math.min(1, dt * 1.6);
             r.x += (-aiCurve * 0.16 + Math.sin(time * 0.8 + i * 1.9) * 0.28 - r.x * 0.6) * dt;
-            r.x = RenderUtils.clamp(r.x, -0.85, 0.85);
+            r.x = Gfx.clamp(r.x, -0.85, 0.85);
             r.pos += r.speed * dt;
             if (r.hit) { r.hit = false; }
             if (r.boost > 0) r.boost -= dt;
@@ -265,13 +265,13 @@ public final class KartRacerGame implements Game {
                 finishPlace = 2;
                 for (Racer o : ai) if (o.lap >= 3 && o.pos > player.pos) finishPlace++;
                 banner = "FINISH! POSITION " + finishPlace; bannerTimer = 999;
-                ctx.sound.bomb();
+                ctx.sound("bomb");
             }
             // Collision with player
             if (Math.abs(r.pos - player.pos) < 320 && Math.abs(r.x - player.x) < 0.32) {
                 player.speed *= 0.86; r.speed *= 0.92;
                 player.x += (player.x >= r.x ? 0.18 : -0.18);
-                cameraShake = 0.18; ctx.sound.bump(); ctx.buzzAll(80);
+                cameraShake = 0.18; ctx.sound("bump"); ctx.buzzAll(80);
             }
         }
 
@@ -283,7 +283,7 @@ public final class KartRacerGame implements Game {
             for (Racer r : ai) {
                 if (Math.abs(r.pos - p.pos) < 350 && Math.abs(r.x - p.x) < 0.4) {
                     r.hit = true; r.speed *= 0.35;
-                    ctx.sound.hit(); ctx.buzzAll(60);
+                    ctx.sound("hit"); ctx.buzzAll(60);
                     banner = "HIT " + r.name + "!"; bannerTimer = 0.7;
                     gone = true; break;
                 }
@@ -295,7 +295,7 @@ public final class KartRacerGame implements Game {
             for (Racer r : ai) {
                 if (!b.hit && Math.abs(r.pos - b.pos) < 300 && Math.abs(r.x - b.x) < 0.32) {
                     b.hit = true; r.hit = true; r.speed *= 0.4;
-                    ctx.sound.hit();
+                    ctx.sound("hit");
                 }
             }
         }
@@ -313,14 +313,14 @@ public final class KartRacerGame implements Game {
         return segs[i];
     }
 
-    @Override public void render(Graphics2D g, int w, int h, ConsoleContext ctx) {
+    @Override public void render(GCanvas g, int w, int h, GameContext ctx) {
         this.w = w; this.h = h; scale = Math.min(w, h) / 720.0;
-        RenderUtils.aa(g);
-            Graphics2D g2 = (Graphics2D) g.create();
+        Gfx.aa(g);
+            GCanvas g2 = g.create();
         if (cameraShake > 0) g2.translate((Math.random() - 0.5) * 10 * scale, (Math.random() - 0.5) * 8 * scale);
         int hh = h / 2;
         // Sky + hills
-        RenderUtils.gradient(g, 0, 0, w, hh + 40, new Color(55, 160, 245), new Color(180, 230, 255));
+        Gfx.gradient(g, 0, 0, w, hh + 40, new Color(55, 160, 245), new Color(180, 230, 255));
         g2.setColor(new Color(95, 190, 115));
         g2.fillRect(0, hh - 30, w, 60);
         g2.setColor(new Color(235, 245, 255, 180));
@@ -411,9 +411,9 @@ public final class KartRacerGame implements Game {
                     g2.setColor(new Color(255, 210, 40));
                     g2.fillRect((int) (px - ps * 0.38), (int) (py - ps * 1.1 + bob), (int) (ps * 0.76), (int) (ps * 0.76));
                     g2.setColor(Color.WHITE);
-                    g2.setFont(RenderUtils.font(Math.max(8, (int) (ps * 0.5)), true));
-                    RenderUtils.centerText(g, "?", (int) px, (int) (py - ps * 0.52 + bob),
-                            RenderUtils.font(Math.max(8, (int) (ps * 0.5)), true), Color.WHITE);
+                    g2.setFont(Gfx.font(Math.max(8, (int) (ps * 0.5)), true));
+                    Gfx.centerText(g, "?", (int) px, (int) (py - ps * 0.52 + bob),
+                            Gfx.font(Math.max(8, (int) (ps * 0.5)), true), Color.WHITE);
                 } else if (prop.kind == 2) {
                     g2.setColor(new Color(255, 215, 40));
                     g2.fillOval((int) (px - ps * 0.2), (int) (py - ps * 0.75 + Math.sin(time * 5 + prop.bob) * ps * 0.15),
@@ -457,46 +457,46 @@ public final class KartRacerGame implements Game {
         // HUD
         int place = 1;
         for (Racer r : ai) if (r.pos > player.pos) place++;
-        RenderUtils.roundRect(g, 18 * scale, 16 * scale, 240 * scale, 96 * scale, 14 * scale, new Color(10, 18, 32, 205));
+        Gfx.roundRect(g, 18 * scale, 16 * scale, 240 * scale, 96 * scale, 14 * scale, new Color(10, 18, 32, 205));
         g.setColor(Color.WHITE);
-        g.setFont(RenderUtils.font((int) (42 * scale), true));
+        g.setFont(Gfx.font((int) (42 * scale), true));
         g.drawString(ordinal(place), (int) (32 * scale), (int) (66 * scale));
-        g.setFont(RenderUtils.font((int) (20 * scale), true));
+        g.setFont(Gfx.font((int) (20 * scale), true));
         g.drawString("LAP " + Math.min(3, player.lap + 1) + "/3", (int) (150 * scale), (int) (48 * scale));
-        g.setFont(RenderUtils.font((int) (15 * scale), false));
+        g.setFont(Gfx.font((int) (15 * scale), false));
         g.setColor(new Color(190, 215, 240));
         g.drawString((int) (player.speed / 28) + " km/h", (int) (150 * scale), (int) (76 * scale));
 
         // Item slot
-        RenderUtils.roundRectBorder(g, w - 120 * scale, 16 * scale, 100 * scale, 100 * scale, 14 * scale,
+        Gfx.roundRectBorder(g, w - 120 * scale, 16 * scale, 100 * scale, 100 * scale, 14 * scale,
                 new Color(10, 18, 32, 200), Color.YELLOW, 2f);
         String itemName = player.item == 0 ? "-" : player.item == 1 ? "BOOST" : player.item == 2 ? "SHELL" : "BANANA";
-        RenderUtils.centerText(g, itemName, (int) (w - 70 * scale), (int) (74 * scale),
-                RenderUtils.font((int) (16 * scale), true), Color.YELLOW);
+        Gfx.centerText(g, itemName, (int) (w - 70 * scale), (int) (74 * scale),
+                Gfx.font((int) (16 * scale), true), Color.YELLOW);
         if (player.item != 0) {
-            RenderUtils.centerText(g, "A", (int) (w - 70 * scale), (int) (102 * scale),
-                    RenderUtils.font((int) (14 * scale), false), new Color(200, 215, 235));
+            Gfx.centerText(g, "A", (int) (w - 70 * scale), (int) (102 * scale),
+                    Gfx.font((int) (14 * scale), false), new Color(200, 215, 235));
         }
 
         // Minimap
         drawMinimap(g, w - 120 * scale, h - 120 * scale, 96 * scale, place);
 
         if (countdown > 0) {
-            RenderUtils.centerGlowText(g, String.valueOf(Math.max(1, (int) Math.ceil(countdown))), w / 2, (int) (h * 0.38),
-                    RenderUtils.font((int) (140 * scale), true), Color.WHITE, new Color(255, 190, 40));
+            Gfx.centerGlowText(g, String.valueOf(Math.max(1, (int) Math.ceil(countdown))), w / 2, (int) (h * 0.38),
+                    Gfx.font((int) (140 * scale), true), Color.WHITE, new Color(255, 190, 40));
         } else if (bannerTimer > 0 && !banner.isEmpty() && bannerTimer < 900) {
-            RenderUtils.centerGlowText(g, banner, w / 2, (int) (h * 0.28),
-                    RenderUtils.font((int) (54 * scale), true), Color.YELLOW, new Color(255, 100, 20));
+            Gfx.centerGlowText(g, banner, w / 2, (int) (h * 0.28),
+                    Gfx.font((int) (54 * scale), true), Color.YELLOW, new Color(255, 100, 20));
         }
         if (finished) {
             g.setColor(new Color(0, 0, 0, 150)); g.fillRect(0, 0, w, h);
-            RenderUtils.centerGlowText(g, "FINISH! " + ordinal(finishPlace), w / 2, (int) (h * 0.42),
-                    RenderUtils.font((int) (68 * scale), true), Color.WHITE, new Color(255, 195, 45));
-            RenderUtils.centerText(g, "Press A / R to race again  |  HOME for console menu", w / 2, (int) (h * 0.52),
-                    RenderUtils.font((int) (22 * scale), false), new Color(210, 225, 240));
+            Gfx.centerGlowText(g, "FINISH! " + ordinal(finishPlace), w / 2, (int) (h * 0.42),
+                    Gfx.font((int) (68 * scale), true), Color.WHITE, new Color(255, 195, 45));
+            Gfx.centerText(g, "Press A / R to race again  |  HOME for console menu", w / 2, (int) (h * 0.52),
+                    Gfx.font((int) (22 * scale), false), new Color(210, 225, 240));
         }
         if (flash > 0) {
-            g.setColor(RenderUtils.fade(Color.WHITE, flash)); g.fillRect(0, 0, w, h);
+            g.setColor(Gfx.fade(Color.WHITE, flash)); g.fillRect(0, 0, w, h);
         }
     }
 
@@ -504,14 +504,14 @@ public final class KartRacerGame implements Game {
         Segment s; double x1, y1, w1, x2, y2, w2;
     }
 
-    private static void drawQuad(Graphics2D g, double x1, double y1, double w1, double x2, double y2, double w2, Color c) {
+    private static void drawQuad(GCanvas g, double x1, double y1, double w1, double x2, double y2, double w2, Color c) {
         g.setColor(c);
         g.fillPolygon(new int[]{(int) (x1 - w1 / 2), (int) (x1 + w1 / 2), (int) (x2 + w2 / 2), (int) (x2 - w2 / 2)},
                 new int[]{(int) y1, (int) y1, (int) y2, (int) y2}, 4);
     }
 
-    private void drawKart(Graphics2D g, double x, double y, double s, Color body, String label, boolean boosting) {
-            Graphics2D g2 = (Graphics2D) g.create();
+    private void drawKart(GCanvas g, double x, double y, double s, Color body, String label, boolean boosting) {
+            GCanvas g2 = g.create();
         g2.translate(x, y);
         // wheels
         g2.setColor(new Color(25, 25, 32));
@@ -533,17 +533,17 @@ public final class KartRacerGame implements Game {
             g2.fillOval((int) (s * 0.08), (int) (s * 0.02), (int) (s * 0.22), (int) (s * 0.32));
         }
         if (s > 45) {
-            RenderUtils.centerText(g, label, 0, (int) (-s * 0.88),
-                    RenderUtils.font(Math.max(9, (int) (s * 0.16)), true), Color.WHITE);
+            Gfx.centerText(g, label, 0, (int) (-s * 0.88),
+                    Gfx.font(Math.max(9, (int) (s * 0.16)), true), Color.WHITE);
         }
         g2.dispose();
     }
 
-    private void drawMinimap(Graphics2D g, double x, double y, double s, int place) {
-        RenderUtils.roundRectBorder(g, x, y, s, s, 12 * scale, new Color(10, 18, 32, 190), new Color(90, 190, 255), 1.5f);
+    private void drawMinimap(GCanvas g, double x, double y, double s, int place) {
+        Gfx.roundRectBorder(g, x, y, s, s, 12 * scale, new Color(10, 18, 32, 190), new Color(90, 190, 255), 1.5f);
         double cx = x + s / 2, cy = y + s / 2, rx = s * 0.33, ry = s * 0.26;
         g.setColor(new Color(150, 175, 200));
-        g.setStroke(new java.awt.BasicStroke((float) (4 * scale)));
+        g.setStrokeWidth((float) ((float) (4 * scale)));
         g.drawOval((int) (cx - rx), (int) (cy - ry), (int) (rx * 2), (int) (ry * 2));
         for (Racer r : ai) {
             double a = (r.pos % (TRACK_SEGMENTS * SEG_LEN)) / (TRACK_SEGMENTS * SEG_LEN) * Math.PI * 2 - Math.PI / 2;
@@ -564,7 +564,7 @@ public final class KartRacerGame implements Game {
         return n + "th";
     }
 
-    @Override public void onControllerEvent(int slot, String type, String[] args, ConsoleContext ctx) {
+    @Override public void onControllerEvent(int slot, String type, String[] args, GameContext ctx) {
         if ("EVENT".equals(type) && args.length > 0) {
             if ("A".equals(args[0]) || "ITEM".equals(args[0])) useItem(ctx);
             else if ("RESTART".equals(args[0])) init(ctx);
@@ -575,20 +575,18 @@ public final class KartRacerGame implements Game {
             }
         }
     }
-    @Override public void onKeyDown(int keyCode, ConsoleContext ctx) {
-        if (keyCode == KeyEvent.VK_LEFT || keyCode == KeyEvent.VK_A) keyLeft = true;
-        if (keyCode == KeyEvent.VK_RIGHT || keyCode == KeyEvent.VK_D) keyRight = true;
-        if (keyCode == KeyEvent.VK_DOWN || keyCode == KeyEvent.VK_S) keyBrake = true;
-        if (keyCode == KeyEvent.VK_SPACE || keyCode == KeyEvent.VK_ENTER) useItem(ctx);
-        if (keyCode == KeyEvent.VK_R) init(ctx);
+    @Override public void onKeyDown(int keyCode, GameContext ctx) {
+        if (keyCode == Keys.VK_LEFT || keyCode == Keys.VK_A) keyLeft = true;
+        if (keyCode == Keys.VK_RIGHT || keyCode == Keys.VK_D) keyRight = true;
+        if (keyCode == Keys.VK_DOWN || keyCode == Keys.VK_S) keyBrake = true;
+        if (keyCode == Keys.VK_SPACE || keyCode == Keys.VK_ENTER) useItem(ctx);
+        if (keyCode == Keys.VK_R) init(ctx);
     }
-    @Override public void onKeyUp(int keyCode, ConsoleContext ctx) {
-        if (keyCode == KeyEvent.VK_LEFT || keyCode == KeyEvent.VK_A) keyLeft = false;
-        if (keyCode == KeyEvent.VK_RIGHT || keyCode == KeyEvent.VK_D) keyRight = false;
-        if (keyCode == KeyEvent.VK_DOWN || keyCode == KeyEvent.VK_S) keyBrake = false;
+    @Override public void onKeyUp(int keyCode, GameContext ctx) {
+        if (keyCode == Keys.VK_LEFT || keyCode == Keys.VK_A) keyLeft = false;
+        if (keyCode == Keys.VK_RIGHT || keyCode == Keys.VK_D) keyRight = false;
+        if (keyCode == Keys.VK_DOWN || keyCode == Keys.VK_S) keyBrake = false;
     }
-    @Override public void onMousePressed(int x, int y, ConsoleContext ctx) {}
-    @Override public void onMouseDragged(int x, int y, ConsoleContext ctx) {}
-    @Override public void onMouseReleased(int x, int y, ConsoleContext ctx) {}
+    @Override public void onPointer(int type, float x, float y, GameContext ctx) {}
     @Override public void dispose() {}
 }

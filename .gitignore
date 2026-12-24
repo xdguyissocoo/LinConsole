@@ -1,6 +1,9 @@
 *.class
 android/keystore/
 android/build/
+mobile/keystore/
+mobile/build/
+core/build/
 desktop/build/
 desktop/dist/
 .DS_Store

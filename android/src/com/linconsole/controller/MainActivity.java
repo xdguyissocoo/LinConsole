@@ -330,9 +330,10 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onResume() {
         super.onResume();
-        if (multicastLock != null) multicastLock.acquire();
+        try { if (multicastLock != null) multicastLock.acquire(); } catch (Exception ignored) {}
         if (sensorManager != null) {
-            sensorManager.registerListener(this, sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME);
+            Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (acc != null) sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
             Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
             if (gyro != null) sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
             Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
@@ -343,7 +344,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onPause() {
         if (sensorManager != null) sensorManager.unregisterListener(this);
-        if (multicastLock != null) multicastLock.release();
+        try { if (multicastLock != null) multicastLock.release(); } catch (Exception ignored) {}
         super.onPause();
     }
 
@@ -356,7 +357,11 @@ public final class MainActivity extends Activity implements SensorEventListener 
     @Override public void onAccuracyChanged(Sensor s, int a) {}
 
     @Override public void onSensorChanged(SensorEvent e) {
-        if (!motionEnabled) return;
+        try { handleSensor(e); } catch (Exception ignored) {}
+    }
+
+    private void handleSensor(SensorEvent e) {
+        if (!motionEnabled || e == null || e.values == null || e.values.length < 3) return;
         int type = e.sensor.getType();
         if (type == Sensor.TYPE_ACCELEROMETER) {
             double ax = e.values[0], ay = e.values[1], az = e.values[2];

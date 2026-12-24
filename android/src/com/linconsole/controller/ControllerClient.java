@@ -74,9 +74,11 @@ public final class ControllerClient {
             discoverySocket.setBroadcast(true);
             discoverySocket.bind(new InetSocketAddress(Protocol.UDP_PORT));
         } catch (Exception e) {
+            try { if (discoverySocket != null) discoverySocket.close(); } catch (Exception ignored) {}
+            discoverySocket = null;
             status("Discovery unavailable (use manual IP)", false);
         }
-        worker.post(this::discoverLoop);
+        if (discoverySocket != null) worker.post(this::discoverLoop);
         worker.post(this::keepAliveLoop);
     }
 

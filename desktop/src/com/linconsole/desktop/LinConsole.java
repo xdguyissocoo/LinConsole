@@ -1,8 +1,10 @@
 package com.linconsole.desktop;
 
-import com.linconsole.desktop.games.FruitNinjaGame;
-import com.linconsole.desktop.games.KartRacerGame;
-import com.linconsole.desktop.games.SportsGame;
+import com.linconsole.core.Game;
+import com.linconsole.core.GCanvas;
+import com.linconsole.core.games.FruitNinjaGame;
+import com.linconsole.core.games.KartRacerGame;
+import com.linconsole.core.games.SportsGame;
 
 import javax.swing.JFrame;
 import java.awt.Canvas;
@@ -33,7 +35,7 @@ import java.util.List;
 
 /** LinConsole - a living-room game console for your Linux desktop with phone motion controllers. */
 public final class LinConsole {
-    private static final String VERSION = "1.0.0";
+    private static final String VERSION = "1.0.1";
 
     private final JFrame frame;
     private final Canvas canvas;
@@ -146,15 +148,15 @@ public final class LinConsole {
                             }
                         }
                     }
-                } else activeGame.onMousePressed(e.getX(), e.getY(), ctx);
+                } else activeGame.onPointer(0, e.getX(), e.getY(), ctx);
             }
             @Override public void mouseReleased(MouseEvent e) {
-                if (!booting && activeGame != null) activeGame.onMouseReleased(e.getX(), e.getY(), ctx);
+                if (!booting && activeGame != null) activeGame.onPointer(2, e.getX(), e.getY(), ctx);
             }
         });
         canvas.addMouseMotionListener(new MouseAdapter() {
             @Override public void mouseDragged(MouseEvent e) {
-                if (!booting && activeGame != null) activeGame.onMouseDragged(e.getX(), e.getY(), ctx);
+                if (!booting && activeGame != null) activeGame.onPointer(1, e.getX(), e.getY(), ctx);
             }
         });
     }
@@ -199,7 +201,7 @@ public final class LinConsole {
         }
         Dimension d = canvas.getSize();
         w = Math.max(640, d.width); h = Math.max(360, d.height);
-        if (ctx != null) ctx = new ConsoleContext(server, sound, w, h, this::goHome, prefsFile);
+        if (ctx != null) ctx.resize(w, h);
     }
 
     private void toggleFullscreen() {
@@ -276,7 +278,8 @@ public final class LinConsole {
     }
 
     private void update(double dt) {
-        ctx = new ConsoleContext(server, sound, w, h, this::goHome, prefsFile);
+        ctx.resize(w, h);
+        ctx.syncControllers();
         // Phone events for home navigation
         if (activeGame == null) {
             for (ControllerState c : server.states) {
@@ -308,12 +311,6 @@ public final class LinConsole {
                     if ("HOME".equals(ev[0])) { goHome(); return; }
                     activeGame.onControllerEvent(c.slot, "EVENT", ev, ctx);
                 }
-                ControllerState.MotionEvent m;
-                while ((m = c.pollMotion()) != null) activeGame.onControllerEvent(c.slot, "MOTION",
-                        new String[]{m.type, String.valueOf(m.power), String.valueOf(m.x), String.valueOf(m.y)}, ctx);
-                ControllerState.SliceEvent sl;
-                while ((sl = c.pollSlice()) != null) activeGame.onControllerEvent(c.slot, "SLICE",
-                        new String[]{String.valueOf(sl.x1), String.valueOf(sl.y1), String.valueOf(sl.x2), String.valueOf(sl.y2)}, ctx);
             }
             if (activeGame != null) activeGame.update(dt, ctx);
         }
@@ -326,10 +323,10 @@ public final class LinConsole {
         RenderUtils.aa(g);
         if (w != canvas.getWidth() || h != canvas.getHeight()) {
             w = canvas.getWidth(); h = canvas.getHeight();
-            ctx = new ConsoleContext(server, sound, w, h, this::goHome, prefsFile);
+            ctx.resize(w, h);
         }
         if (booting) renderBoot(g);
-        else if (activeGame != null) activeGame.render(g, w, h, ctx);
+        else if (activeGame != null) activeGame.render(new Java2DCanvas(g), w, h, ctx);
         else renderHome(g);
         if (flash > 0) {
             g.setColor(RenderUtils.fade(new Color(80, 230, 255), flash * 0.25));

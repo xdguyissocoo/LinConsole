@@ -1,14 +1,14 @@
-package com.linconsole.desktop.games;
+package com.linconsole.core.games;
 
-import com.linconsole.desktop.ConsoleContext;
-import com.linconsole.desktop.ControllerState;
-import com.linconsole.desktop.Game;
-import com.linconsole.desktop.Protocol;
-import com.linconsole.desktop.RenderUtils;
+import com.linconsole.core.GameContext;
+import com.linconsole.core.ControllerInput;
+import com.linconsole.core.Buttons;
+import com.linconsole.core.Keys;
+import com.linconsole.core.Game;
+import com.linconsole.core.GCanvas;
+import com.linconsole.core.Color;
+import com.linconsole.core.Gfx;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -52,8 +52,8 @@ public final class SportsGame implements Game {
     @Override public Color accent() { return new Color(60, 220, 130); }
     @Override public String controlHint() { return "Tilt to aim/steer, SWING phone or A/B to swing, punch and throw"; }
 
-    @Override public void init(ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height; scale = Math.min(w, h) / 720.0;
+    @Override public void init(GameContext ctx) {
+        w = ctx.width(); h = ctx.height(); scale = Math.min(w, h) / 720.0;
         if (sport == 0) {
             ctx.hud(title(), "Choose a sport: 1 Tennis / 2 Bowling / 3 Boxing", controlHint());
             return;
@@ -63,7 +63,7 @@ public final class SportsGame implements Game {
         else resetBoxing(ctx);
     }
 
-    public void selectSport(int s, ConsoleContext ctx) {
+    public void selectSport(int s, GameContext ctx) {
         if (s < 0 || s > 3) return;
         sport = s;
         if (s > 0) { paused = false; init(ctx); }
@@ -71,50 +71,50 @@ public final class SportsGame implements Game {
     }
 
     // ==================== TENNIS ====================
-    private void resetTennis(ConsoleContext ctx) {
+    private void resetTennis(GameContext ctx) {
         pX = 0; aiX = 0; ballX = 0; ballZ = 0.15; ballH = 0.1;
         ballVX = 0; ballVZ = 0; ballVH = 0; ballLive = false;
         pPoints = 0; aiPoints = 0; pGames = 0; aiGames = 0; rally = 0;
         banner = "READY?"; bannerTime = 1.4;
-        ctx.sound.countdown(false);
+        ctx.sound("countdown", false);
         ctx.hud("TENNIS", "You 0 - 0 CPU  |  Games 0-0", "Tilt to move, SWING phone / A to hit the ball");
     }
 
-    private void serveTennis(ConsoleContext ctx) {
+    private void serveTennis(GameContext ctx) {
         ballLive = true; ballX = pX; ballZ = 0.12; ballH = 0.12;
-        double aim = RenderUtils.clamp(ctx.primary() == null ? 0 : ctx.primary().tiltX, -0.7, 0.7);
+        double aim = Gfx.clamp(ctx.primary() == null ? 0 : ctx.primary().tiltX, -0.7, 0.7);
         ballVX = aim * 0.35 + (Math.random() - 0.5) * 0.12;
         ballVZ = 0.72; ballVH = 3.2;
         banner = ""; rally = 0;
     }
 
-    private void tennisSwing(ConsoleContext ctx, double power) {
+    private void tennisSwing(GameContext ctx, double power) {
         playerSwing = true; swingAnim = 0.32;
-        ControllerState c = ctx.primary();
-        double aim = c == null ? 0 : RenderUtils.clamp(c.tiltX, -1, 1);
+        ControllerInput c = ctx.primary();
+        double aim = c == null ? 0 : Gfx.clamp(c.tiltX, -1, 1);
         if (!ballLive || ballZ > 0.28 || ballZ < -0.05) {
-            ctx.sound.swing();
+            ctx.sound("swing");
             return;
         }
         double reach = 0.42 + power * 0.18;
-        if (Math.abs(ballX - pX) > reach) { ctx.sound.swing(); banner = "MISS!"; bannerTime = 0.6; return; }
+        if (Math.abs(ballX - pX) > reach) { ctx.sound("swing"); banner = "MISS!"; bannerTime = 0.6; return; }
         double quality = 1.0 - Math.abs(ballX - pX) / reach;
         ballVZ = 0.62 + quality * 0.28 + power * 0.10;
         ballVX = aim * 0.55 + (ballX - pX) * 0.4;
         ballVH = 3.0 + quality * 0.8;
         ballZ = 0.2;
         rally++;
-        ctx.sound.hit();
+        ctx.sound("hit");
         ctx.buzzAll(60);
         banner = quality > 0.72 ? "GREAT SHOT!" : "NICE!"; bannerTime = 0.55;
     }
 
-    private void tennisPoint(boolean playerWon, String why, ConsoleContext ctx) {
+    private void tennisPoint(boolean playerWon, String why, GameContext ctx) {
         ballLive = false;
         if (playerWon) pPoints++; else aiPoints++;
         banner = (playerWon ? "POINT YOU! " : "POINT CPU! ") + why;
         bannerTime = 1.4;
-        ctx.sound.score();
+        ctx.sound("score");
         if ((pPoints >= 4 && pPoints - aiPoints >= 2) || (aiPoints >= 4 && aiPoints - pPoints >= 2)) {
             if (pPoints > aiPoints) pGames++; else aiGames++;
             pPoints = 0; aiPoints = 0;
@@ -127,11 +127,11 @@ public final class SportsGame implements Game {
         }
     }
 
-    private void updateTennis(double dt, ConsoleContext ctx) {
-        ControllerState c = ctx.primary();
+    private void updateTennis(double dt, GameContext ctx) {
+        ControllerInput c = ctx.primary();
         double steer = c == null ? 0 : c.steer();
-        pX = RenderUtils.clamp(pX + steer * 1.35 * dt, -0.92, 0.92);
-        aiX = RenderUtils.clamp(aiX + (ballLive && ballVZ > 0 ? ballX : 0) * 0.0, -0.9, 0.9);
+        pX = Gfx.clamp(pX + steer * 1.35 * dt, -0.92, 0.92);
+        aiX = Gfx.clamp(aiX + (ballLive && ballVZ > 0 ? ballX : 0) * 0.0, -0.9, 0.9);
 
         if (bannerTime > 0) bannerTime -= dt;
 
@@ -142,8 +142,8 @@ public final class SportsGame implements Game {
         }
 
         // AI moves toward incoming ball
-        double aiTarget = RenderUtils.clamp(ballX + (Math.random() - 0.5) * 0.02, -0.88, 0.88);
-        aiX += RenderUtils.clamp(aiTarget - aiX, -0.85 * dt, 0.85 * dt);
+        double aiTarget = Gfx.clamp(ballX + (Math.random() - 0.5) * 0.02, -0.88, 0.88);
+        aiX += Gfx.clamp(aiTarget - aiX, -0.85 * dt, 0.85 * dt);
 
         ballX += ballVX * dt;
         ballZ += ballVZ * dt;
@@ -171,7 +171,7 @@ public final class SportsGame implements Game {
                 ballVX = (c == null ? 0 : c.tiltX) * 0.55 + (ballX - pX) * 0.4;
                 ballVH = 3.1;
                 rally++;
-                ctx.sound.hit(); ctx.buzzAll(55);
+                ctx.sound("hit"); ctx.buzzAll(55);
                 banner = "RETURN!"; bannerTime = 0.45;
             }
         }
@@ -184,7 +184,7 @@ public final class SportsGame implements Game {
                 ballVX = (pX - ballX) * 0.35 + (Math.random() - 0.5) * 0.35;
                 ballVH = 2.9;
                 rally++;
-                ctx.sound.hit();
+                ctx.sound("hit");
                 banner = "CPU RETURNS"; bannerTime = 0.4;
             } else {
                 tennisPoint(true, "WINNER!", ctx);
@@ -212,7 +212,7 @@ public final class SportsGame implements Game {
     private static final double[] PIN_X = {0, -0.11, 0.11, -0.22, 0, 0.22, -0.33, -0.11, 0.11, 0.33};
     private static final double[] PIN_Z = {0.90, 0.94, 0.94, 0.98, 0.98, 0.98, 1.02, 1.02, 1.02, 1.02};
 
-    private void resetBowling(ConsoleContext ctx) {
+    private void resetBowling(GameContext ctx) {
         frame = 1; rollInFrame = 0; totalScore = 0; frameScore = 0; pinsBeforeRoll = 10;
         bowlMsg = "Tilt to aim, SWING phone or swipe UP to roll";
         resetPins();
@@ -230,19 +230,19 @@ public final class SportsGame implements Game {
         int n = 0; for (Pin p : pins) if (!p.down) n++; return n;
     }
 
-    private void rollBall(ConsoleContext ctx, double power) {
+    private void rollBall(GameContext ctx, double power) {
         if (bRolling) return;
-        ControllerState c = ctx.primary();
+        ControllerInput c = ctx.primary();
         bRolling = true;
         bBallZ = 0.02;
-        bBallVX = c == null ? 0 : RenderUtils.clamp(c.tiltX * 0.45 + c.yaw * 0.10, -0.55, 0.55);
-        bBallSpin = c == null ? 0 : RenderUtils.clamp(c.tiltX, -1, 1);
+        bBallVX = c == null ? 0 : Gfx.clamp(c.tiltX * 0.45 + c.yaw * 0.10, -0.55, 0.55);
+        bBallSpin = c == null ? 0 : Gfx.clamp(c.tiltX, -1, 1);
         bBallSpeed = 0.85 + Math.min(0.6, power * 0.45);
-        ctx.sound.swing();
+        ctx.sound("swing");
         bowlMsg = "Rolling...";
     }
 
-    private void finishRoll(ConsoleContext ctx) {
+    private void finishRoll(GameContext ctx) {
         int knocked = pinsBeforeRoll - pinsStanding();
         frameScore += knocked;
         rollInFrame++;
@@ -251,7 +251,7 @@ public final class SportsGame implements Game {
         if (strike) {
             totalScore += 10 + pinsStanding();
             bowlMsg = "STRIKE! +" + (10 + knocked);
-            ctx.sound.score(); ctx.buzzAll(250);
+            ctx.sound("score"); ctx.buzzAll(250);
             frame++;
             frameScore = 0; rollInFrame = 0;
             resetPins();
@@ -259,24 +259,24 @@ public final class SportsGame implements Game {
             totalScore += frameScore;
             bowlMsg = spare ? "SPARE! Frame " + frame + " total " + totalScore
                     : "Frame " + frame + ": " + frameScore + " pins  (Total " + totalScore + ")";
-            if (spare) { ctx.sound.score(); ctx.buzzAll(150); }
+            if (spare) { ctx.sound("score"); ctx.buzzAll(150); }
             frame++;
             frameScore = 0; rollInFrame = 0;
             if (frame > 10) { resetBowling(ctx); bowlMsg = "GAME OVER! Score " + totalScore + " - New game started"; return; }
             resetPins();
         } else {
             bowlMsg = "Knocked " + knocked + "! Roll again for the spare";
-            ctx.sound.hit();
+            ctx.sound("hit");
             pinsBeforeRoll = pinsStanding();
             for (Pin p : pins) { p.vx = p.vz = 0; }
         }
         ctx.hud("BOWLING", "Frame " + Math.min(10, frame) + "/10   Score " + totalScore + "   Pins " + pinsStanding(), bowlMsg);
     }
 
-    private void updateBowling(double dt, ConsoleContext ctx) {
-        ControllerState c = ctx.primary();
+    private void updateBowling(double dt, GameContext ctx) {
+        ControllerInput c = ctx.primary();
         if (!bRolling && c != null) {
-            bBallX = RenderUtils.clamp(bBallX + c.steer() * 0.6 * dt, -0.75, 0.75);
+            bBallX = Gfx.clamp(bBallX + c.steer() * 0.6 * dt, -0.75, 0.75);
         }
         if (bRolling) {
             bBallZ += bBallSpeed * dt;
@@ -294,7 +294,7 @@ public final class SportsGame implements Game {
                     p.down = true;
                     p.vx = (dx >= 0 ? 1 : -1) * (0.4 + Math.random() * 0.8);
                     p.vz = 0.2 + Math.random() * 0.4;
-                    ctx.sound.hit();
+                    ctx.sound("hit");
                     ctx.buzzAll(40);
                     // Chain-reaction knockdowns
                     for (Pin q : pins) {
@@ -321,7 +321,7 @@ public final class SportsGame implements Game {
     }
 
     // ==================== BOXING ====================
-    private void resetBoxing(ConsoleContext ctx) {
+    private void resetBoxing(GameContext ctx) {
         oppHp = 100; playerHp = 100; round = 1; roundTimer = 45;
         oppX = 0; oppWeave = 0; oppTelegraph = 0; oppPunchT = 0;
         pPunchL = pPunchR = pBlock = shake = hitFlash = 0;
@@ -331,10 +331,10 @@ public final class SportsGame implements Game {
                 "Punch: SWING / SHAKE / A (left) / B (right)   |   Hold B / steady phone to block");
     }
 
-    private void punch(ConsoleContext ctx, boolean left, double power) {
+    private void punch(GameContext ctx, boolean left, double power) {
         if (boxingOver || paused) return;
         if (left) pPunchL = 0.30; else pPunchR = 0.30;
-        ctx.sound.swing();
+        ctx.sound("swing");
         if (oppBlocking) {
             banner = "BLOCKED!"; bannerTime = 0.35;
             ctx.buzzAll(35);
@@ -346,28 +346,28 @@ public final class SportsGame implements Game {
             oppHp -= dmg;
             pPunchesLanded++;
             hitFlash = 0.2;
-            ctx.sound.hit(); ctx.buzzAll(90);
+            ctx.sound("hit"); ctx.buzzAll(90);
             banner = left ? "LEFT HOOK!" : (power > 0.8 ? "POWER CROSS!" : "RIGHT CROSS!");
             bannerTime = 0.45;
-            oppX = RenderUtils.clamp(oppX + (left ? 0.18 : -0.18), -0.8, 0.8);
+            oppX = Gfx.clamp(oppX + (left ? 0.18 : -0.18), -0.8, 0.8);
             if (oppHp <= 0) {
                 oppHp = 0; boxingOver = true;
                 banner = "KNOCKOUT! YOU WIN!"; bannerTime = 999;
-                ctx.sound.score(); ctx.buzzAll(450);
+                ctx.sound("score"); ctx.buzzAll(450);
             }
         } else {
             banner = "WHIFF"; bannerTime = 0.3;
         }
     }
 
-    private void updateBoxing(double dt, ConsoleContext ctx) {
-        ControllerState c = ctx.primary();
+    private void updateBoxing(double dt, GameContext ctx) {
+        ControllerInput c = ctx.primary();
         if (bannerTime > 0 && bannerTime < 900) bannerTime -= dt;
         if (pPunchL > 0) pPunchL -= dt;
         if (pPunchR > 0) pPunchR -= dt;
         if (hitFlash > 0) hitFlash -= dt;
         if (shake > 0) shake -= dt;
-        pBlock = (c != null && (c.pressed(Protocol.BTN_B) || c.pressed(Protocol.BTN_DOWN)
+        pBlock = (c != null && (c.pressed(Buttons.BTN_B) || c.pressed(Buttons.BTN_DOWN)
                 || (Math.abs(c.tiltY) < 0.22 && Math.abs(c.ax - 9.81) < 2.2 && c.buttons != 0))) ? 1 : 0;
 
         if (boxingOver) {
@@ -381,7 +381,7 @@ public final class SportsGame implements Game {
                 boolean won = oppHp > playerHp;
                 banner = won ? "DECISION: YOU WIN!" : "DECISION: CPU WINS";
                 bannerTime = 999;
-                ctx.sound.score();
+                ctx.sound("score");
             } else {
                 round++; roundTimer = 45;
                 banner = "ROUND " + round + " - FIGHT!"; bannerTime = 1.5;
@@ -390,7 +390,7 @@ public final class SportsGame implements Game {
         }
 
         oppWeave += dt * (1.8 + round * 0.35);
-        oppX = RenderUtils.clamp(Math.sin(oppWeave) * 0.42 + oppX * 0.92, -0.75, 0.75);
+        oppX = Gfx.clamp(Math.sin(oppWeave) * 0.42 + oppX * 0.92, -0.75, 0.75);
         oppBlocking = Math.sin(oppWeave * 0.6) > 0.72;
 
         if (oppTelegraph > 0) {
@@ -407,16 +407,16 @@ public final class SportsGame implements Game {
                     playerHp -= (8 + round * 2 + Math.random() * 4);
                     shake = 0.28; hitFlash = 0.3;
                     banner = "OUCH!"; bannerTime = 0.4;
-                    ctx.sound.bomb(); ctx.buzzAll(280);
+                    ctx.sound("bomb"); ctx.buzzAll(280);
                 } else {
                     banner = "DODGED!"; bannerTime = 0.5;
-                    ctx.sound.score();
+                    ctx.sound("score");
                 }
                 oppPunchT = 0.25;
                 if (playerHp <= 0) {
                     playerHp = 0; boxingOver = true;
                     banner = "KNOCKED OUT! CPU WINS"; bannerTime = 999;
-                    ctx.sound.bomb(); ctx.buzzAll(500);
+                    ctx.sound("bomb"); ctx.buzzAll(500);
                 }
             }
         } else if (oppPunchT > 0) {
@@ -425,7 +425,7 @@ public final class SportsGame implements Game {
             oppState = oppBlocking ? "GUARD" : "READY";
             if (Math.random() < dt * (0.55 + round * 0.18)) {
                 oppTelegraph = 0.65;
-                ctx.sound.countdown(false);
+                ctx.sound("countdown", false);
             }
         }
         ctx.hud("BOXING", "Round " + round + "  " + (int) roundTimer + "s   YOU " + (int) playerHp
@@ -435,13 +435,13 @@ public final class SportsGame implements Game {
     }
 
     // ==================== SHARED UPDATE / RENDER ====================
-    @Override public void update(double dt, ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height; scale = Math.min(w, h) / 720.0;
+    @Override public void update(double dt, GameContext ctx) {
+        w = ctx.width(); h = ctx.height(); scale = Math.min(w, h) / 720.0;
         t += dt;
-        for (int s = 0; s < ctx.controllers.length; s++) {
-            ControllerState c = ctx.controllers[s];
+        for (int s = 0; s < ctx.controllers().length; s++) {
+            ControllerInput c = ctx.controllers()[s];
             if (!c.connected) continue;
-            ControllerState.MotionEvent m;
+            ControllerInput.MotionEvent m;
             while ((m = c.pollMotion()) != null) {
                 if (sport == 1 && ("SWING".equals(m.type) || "SHAKE".equals(m.type) || "TAP".equals(m.type))) tennisSwing(ctx, m.power);
                 else if (sport == 2 && ("SWING".equals(m.type) || "THROW".equals(m.type) || "ROLL".equals(m.type))) rollBall(ctx, m.power);
@@ -452,7 +452,7 @@ public final class SportsGame implements Game {
                     else if ("SWING".equals(m.type) || "SHAKE".equals(m.type)) punch(ctx, Math.random() < 0.5, m.power);
                 }
             }
-            ControllerState.SliceEvent sl;
+            ControllerInput.SliceEvent sl;
             while ((sl = c.pollSlice()) != null) {
                 if (sport == 1 && Math.abs(sl.x2 - sl.x1) > 0.08) tennisSwing(ctx, 0.8);
                 else if (sport == 2 && sl.y2 < sl.y1 - 0.12) rollBall(ctx, 1.0);
@@ -477,13 +477,13 @@ public final class SportsGame implements Game {
                     if (sport == 1) resetTennis(ctx); else if (sport == 2) resetBowling(ctx); else resetBoxing(ctx);
                 }
             }
-            if (c.justPressed(Protocol.BTN_A)) {
+            if (c.justPressed(Buttons.BTN_A)) {
                 if (sport == 0) selectSport(1, ctx);
                 else if (sport == 1) tennisSwing(ctx, 0.9);
                 else if (sport == 2) rollBall(ctx, 1.0);
                 else punch(ctx, true, 0.9);
             }
-            if (c.justPressed(Protocol.BTN_B)) {
+            if (c.justPressed(Buttons.BTN_B)) {
                 if (sport == 1) tennisSwing(ctx, 0.7);
                 else if (sport == 2) rollBall(ctx, 0.8);
                 else punch(ctx, false, 1.0);
@@ -495,29 +495,29 @@ public final class SportsGame implements Game {
         else if (sport == 3) updateBoxing(dt, ctx);
     }
 
-    @Override public void render(Graphics2D g, int w, int h, ConsoleContext ctx) {
+    @Override public void render(GCanvas g, int w, int h, GameContext ctx) {
         this.w = w; this.h = h; scale = Math.min(w, h) / 720.0;
-        RenderUtils.aa(g);
+        Gfx.aa(g);
         if (sport == 0) { renderSelect(g, w, h); return; }
         if (sport == 1) renderTennis(g, w, h);
         else if (sport == 2) renderBowling(g, w, h);
         else renderBoxing(g, w, h);
         if (bannerTime > 0 && !banner.isEmpty() && bannerTime < 900) {
             double a = Math.min(1, bannerTime * 2);
-            g.setColor(RenderUtils.fade(new Color(0, 0, 0, 180), a));
-            RenderUtils.roundRect(g, w * 0.5 - 260 * scale, h * 0.13, 520 * scale, 62 * scale, 14 * scale,
-                    RenderUtils.fade(new Color(10, 18, 30, 200), a));
-            RenderUtils.centerText(g, banner, (int) (w * 0.5), (int) (h * 0.13 + 42 * scale),
-                    RenderUtils.font((int) (28 * scale), true), RenderUtils.fade(Color.YELLOW, a));
+            g.setColor(Gfx.fade(new Color(0, 0, 0, 180), a));
+            Gfx.roundRect(g, w * 0.5 - 260 * scale, h * 0.13, 520 * scale, 62 * scale, 14 * scale,
+                    Gfx.fade(new Color(10, 18, 30, 200), a));
+            Gfx.centerText(g, banner, (int) (w * 0.5), (int) (h * 0.13 + 42 * scale),
+                    Gfx.font((int) (28 * scale), true), Gfx.fade(Color.YELLOW, a));
         }
     }
 
-    private void renderSelect(Graphics2D g, int w, int h) {
-        RenderUtils.starfield(g, w, h, (long) (t * 1000), 60);
-        RenderUtils.centerGlowText(g, "LINSPORTS", w / 2, (int) (h * 0.18),
-                RenderUtils.font((int) (66 * scale), true), Color.WHITE, new Color(40, 230, 140));
-        RenderUtils.centerText(g, "Choose a sport on your phone (1/2/3) or press 1, 2, 3", w / 2, (int) (h * 0.25),
-                RenderUtils.font((int) (20 * scale), false), new Color(180, 220, 210));
+    private void renderSelect(GCanvas g, int w, int h) {
+        Gfx.starfield(g, w, h, (long) (t * 1000), 60);
+        Gfx.centerGlowText(g, "LINSPORTS", w / 2, (int) (h * 0.18),
+                Gfx.font((int) (66 * scale), true), Color.WHITE, new Color(40, 230, 140));
+        Gfx.centerText(g, "Choose a sport on your phone (1/2/3) or press 1, 2, 3", w / 2, (int) (h * 0.25),
+                Gfx.font((int) (20 * scale), false), new Color(180, 220, 210));
         String[] names = {"TENNIS", "BOWLING", "BOXING"};
         String[] hints = {"Swing your remote to smash", "Tilt & throw a strike", "Dodge, guard and punch!"};
         Color[] cols = {new Color(40, 170, 230), new Color(240, 165, 40), new Color(225, 60, 90)};
@@ -525,21 +525,21 @@ public final class SportsGame implements Game {
         double startX = (w - (cw * 3 + gap * 2)) / 2;
         for (int i = 0; i < 3; i++) {
             double x = startX + i * (cw + gap), y = h * 0.36, ch = 250 * scale;
-            RenderUtils.roundRectBorder(g, x, y, cw, ch, 22 * scale,
+            Gfx.roundRectBorder(g, x, y, cw, ch, 22 * scale,
                     new Color(20, 30, 44, 225), cols[i], 2.5f);
             g.setColor(cols[i]);
             g.fillOval((int) (x + cw / 2 - 34 * scale), (int) (y + 28 * scale), (int) (68 * scale), (int) (68 * scale));
-            RenderUtils.centerText(g, String.valueOf(i + 1), (int) (x + cw / 2), (int) (y + 76 * scale),
-                    RenderUtils.font((int) (40 * scale), true), Color.WHITE);
-            RenderUtils.centerText(g, names[i], (int) (x + cw / 2), (int) (y + 155 * scale),
-                    RenderUtils.font((int) (30 * scale), true), Color.WHITE);
-            RenderUtils.centerText(g, hints[i], (int) (x + cw / 2), (int) (y + 195 * scale),
-                    RenderUtils.font((int) (15 * scale), false), new Color(200, 215, 230));
+            Gfx.centerText(g, String.valueOf(i + 1), (int) (x + cw / 2), (int) (y + 76 * scale),
+                    Gfx.font((int) (40 * scale), true), Color.WHITE);
+            Gfx.centerText(g, names[i], (int) (x + cw / 2), (int) (y + 155 * scale),
+                    Gfx.font((int) (30 * scale), true), Color.WHITE);
+            Gfx.centerText(g, hints[i], (int) (x + cw / 2), (int) (y + 195 * scale),
+                    Gfx.font((int) (15 * scale), false), new Color(200, 215, 230));
         }
     }
 
-    private void renderTennis(Graphics2D g, int w, int h) {
-        RenderUtils.gradient(g, 0, 0, w, (int) (h * 0.35), new Color(80, 175, 245), new Color(185, 230, 255));
+    private void renderTennis(GCanvas g, int w, int h) {
+        Gfx.gradient(g, 0, 0, w, (int) (h * 0.35), new Color(80, 175, 245), new Color(185, 230, 255));
         g.setColor(new Color(45, 160, 95));
         g.fillRect(0, (int) (h * 0.33), w, (int) (h * 0.67));
         // Crowd stands
@@ -566,7 +566,7 @@ public final class SportsGame implements Game {
                     (int) near, (int) near}, 4);
         // White court lines
         g.setColor(Color.WHITE);
-        g.setStroke(new java.awt.BasicStroke((float) (3 * scale)));
+        g.setStrokeWidth((float) ((float) (3 * scale)));
         for (double z : new double[]{0.0, 0.18, 0.82, 1.0}) {
             double y = courtY(z, horizon, near);
             double half = courtHalf(z, farHalf, nearHalf);
@@ -608,9 +608,9 @@ public final class SportsGame implements Game {
             g.fillOval((int) (bx - sz * 0.25), (int) (by - ballH * 130 * scale - sz * 0.35), (int) (sz * 0.3), (int) (sz * 0.3));
         }
         // Scoreboard
-        RenderUtils.roundRect(g, 20 * scale, 18 * scale, 360 * scale, 62 * scale, 12 * scale, new Color(10, 20, 35, 200));
+        Gfx.roundRect(g, 20 * scale, 18 * scale, 360 * scale, 62 * scale, 12 * scale, new Color(10, 20, 35, 200));
         g.setColor(Color.WHITE);
-        g.setFont(RenderUtils.font((int) (24 * scale), true));
+        g.setFont(Gfx.font((int) (24 * scale), true));
         g.drawString("YOU " + scoreTennis(pPoints) + "   CPU " + scoreTennis(aiPoints) + "   GAMES " + pGames + "-" + aiGames,
                 (int) (36 * scale), (int) (56 * scale));
     }
@@ -622,8 +622,8 @@ public final class SportsGame implements Game {
         return nearHalf + (farHalf - nearHalf) * z;
     }
 
-    private void drawPlayer(Graphics2D g, double x, double y, double s, boolean player, boolean swinging) {
-            Graphics2D g2 = (Graphics2D) g.create();
+    private void drawPlayer(GCanvas g, double x, double y, double s, boolean player, boolean swinging) {
+            GCanvas g2 = g.create();
         g2.translate(x, y);
         g2.setColor(player ? new Color(240, 70, 80) : new Color(45, 60, 100));
         g2.fillOval((int) (-16 * s), (int) (-95 * s), (int) (32 * s), (int) (32 * s)); // head
@@ -636,15 +636,15 @@ public final class SportsGame implements Game {
         // Racket
         double rx = (swinging ? 34 : 26) * s, ry = (swinging ? -95 : -55) * s;
         g2.setColor(new Color(210, 170, 90));
-        g2.setStroke(new java.awt.BasicStroke((float) (4 * s)));
+        g2.setStrokeWidth((float) ((float) (4 * s)));
         g2.drawLine((int) (18 * s), (int) (-42 * s), (int) rx, (int) ry);
         g2.setColor(new Color(240, 240, 250, 180));
         g2.fillOval((int) (rx - 12 * s), (int) (ry - 16 * s), (int) (24 * s), (int) (32 * s));
         g2.dispose();
     }
 
-    private void renderBowling(Graphics2D g, int w, int h) {
-        RenderUtils.gradient(g, 0, 0, w, h, new Color(18, 22, 48), new Color(55, 30, 62));
+    private void renderBowling(GCanvas g, int w, int h) {
+        Gfx.gradient(g, 0, 0, w, h, new Color(18, 22, 48), new Color(55, 30, 62));
         double top = h * 0.16, bot = h * 0.96;
         double topHalf = w * 0.14, botHalf = w * 0.40;
         // Gutters
@@ -676,7 +676,7 @@ public final class SportsGame implements Game {
             double py = top + (bot - top) * (1 - (p.z - 0.82) / 0.25);
             double px = w / 2 + p.x * (topHalf * 2.6);
             double ps = (18 + (1 - p.z) * 160) * scale;
-            Graphics2D g2 = (Graphics2D) g.create();
+            GCanvas g2 = g.create();
             g2.translate(px, py);
             if (p.down) {
                 g2.rotate(1.4);
@@ -709,29 +709,29 @@ public final class SportsGame implements Game {
         g.fillOval((int) (ballX - bs * 0.12), (int) (ballY - bs * 0.75), (int) (bs * 0.12), (int) (bs * 0.12));
         g.fillOval((int) (ballX + bs * 0.08), (int) (ballY - bs * 0.75), (int) (bs * 0.12), (int) (bs * 0.12));
 
-        RenderUtils.roundRect(g, 20 * scale, 18 * scale, 430 * scale, 62 * scale, 12 * scale, new Color(10, 20, 35, 200));
+        Gfx.roundRect(g, 20 * scale, 18 * scale, 430 * scale, 62 * scale, 12 * scale, new Color(10, 20, 35, 200));
         g.setColor(Color.WHITE);
-        g.setFont(RenderUtils.font((int) (24 * scale), true));
+        g.setFont(Gfx.font((int) (24 * scale), true));
         g.drawString("FRAME " + Math.min(10, frame) + "/10   SCORE " + totalScore + "   PINS " + pinsStanding(),
                 (int) (36 * scale), (int) (56 * scale));
         if (!bRolling) {
-            RenderUtils.centerText(g, bowlMsg, (int) (w / 2), (int) (h * 0.90),
-                    RenderUtils.font((int) (22 * scale), true), Color.YELLOW);
+            Gfx.centerText(g, bowlMsg, (int) (w / 2), (int) (h * 0.90),
+                    Gfx.font((int) (22 * scale), true), Color.YELLOW);
         }
     }
 
-    private void renderBoxing(Graphics2D g, int w, int h) {
-            Graphics2D g2 = (Graphics2D) g.create();
+    private void renderBoxing(GCanvas g, int w, int h) {
+            GCanvas g2 = g.create();
         if (shake > 0) g2.translate((Math.random() - 0.5) * 18 * scale, (Math.random() - 0.5) * 14 * scale);
         // Arena
-        RenderUtils.gradient(g, 0, 0, w, h, new Color(22, 12, 30), new Color(8, 8, 18));
+        Gfx.gradient(g, 0, 0, w, h, new Color(22, 12, 30), new Color(8, 8, 18));
         g2.setColor(new Color(255, 235, 180, 22));
         g2.fillPolygon(new int[]{(int) (w * 0.35), (int) (w * 0.65), (int) (w * 0.85), (int) (w * 0.15)},
                 new int[]{0, 0, (int) h, (int) h}, 4);
         // Ring ropes
         g2.setColor(new Color(220, 50, 70));
         for (int i = 0; i < 3; i++) {
-            g2.setStroke(new java.awt.BasicStroke((float) (4 * scale)));
+            g2.setStrokeWidth((float) ((float) (4 * scale)));
             g2.drawLine(0, (int) (h * (0.52 + i * 0.11)), w, (int) (h * (0.50 + i * 0.11)));
         }
         // Opponent
@@ -764,8 +764,8 @@ public final class SportsGame implements Game {
         g2.fillOval((int) (ox + 42 * s - (oppPunchT > 0 ? reach * 0.5 : 0)), (int) (oy - 20 * s), (int) (46 * s), (int) (42 * s));
         if (oppTelegraph > 0) {
             g2.setColor(Color.RED);
-            g2.setFont(RenderUtils.font((int) (56 * s), true));
-            RenderUtils.centerText(g, "!", (int) ox, (int) (oy - 125 * s), RenderUtils.font((int) (56 * s), true), Color.RED);
+            g2.setFont(Gfx.font((int) (56 * s), true));
+            Gfx.centerText(g, "!", (int) ox, (int) (oy - 125 * s), Gfx.font((int) (56 * s), true), Color.RED);
         }
         // Player gloves
         double lp = Math.max(0, pPunchL) / 0.30, rp = Math.max(0, pPunchR) / 0.30;
@@ -780,37 +780,37 @@ public final class SportsGame implements Game {
         g2.fillOval((int) (rx - 32 * s), (int) (ry - 34 * s), (int) (34 * s), (int) (22 * s));
         // Arms
         g2.setColor(new Color(150, 110, 85));
-        g2.setStroke(new java.awt.BasicStroke((float) (38 * s)));
+        g2.setStrokeWidth((float) ((float) (38 * s)));
         g2.drawLine((int) (w * 0.18), (int) (h * 1.05), (int) lx, (int) ly);
         g2.drawLine((int) (w * 0.82), (int) (h * 1.05), (int) rx, (int) ry);
         g2.dispose();
 
         // Health bars
         double barW = w * 0.36, barH = 24 * scale;
-        RenderUtils.roundRectBorder(g, 24 * scale, 24 * scale, barW, barH, 8 * scale, new Color(40, 45, 60), Color.WHITE, 1);
-        RenderUtils.roundRect(g, 26 * scale, 26 * scale, (barW - 4 * scale) * playerHp / 100, barH - 4 * scale, 6 * scale, new Color(50, 200, 120));
-        RenderUtils.roundRectBorder(g, w - barW - 24 * scale, 24 * scale, barW, barH, 8 * scale, new Color(40, 45, 60), Color.WHITE, 1);
-        RenderUtils.roundRect(g, w - barW - 22 * scale + (barW - 4 * scale) * (1 - oppHp / 100), 26 * scale,
+        Gfx.roundRectBorder(g, 24 * scale, 24 * scale, barW, barH, 8 * scale, new Color(40, 45, 60), Color.WHITE, 1);
+        Gfx.roundRect(g, 26 * scale, 26 * scale, (barW - 4 * scale) * playerHp / 100, barH - 4 * scale, 6 * scale, new Color(50, 200, 120));
+        Gfx.roundRectBorder(g, w - barW - 24 * scale, 24 * scale, barW, barH, 8 * scale, new Color(40, 45, 60), Color.WHITE, 1);
+        Gfx.roundRect(g, w - barW - 22 * scale + (barW - 4 * scale) * (1 - oppHp / 100), 26 * scale,
                 (barW - 4 * scale) * oppHp / 100, barH - 4 * scale, 6 * scale, new Color(235, 65, 80));
         g.setColor(Color.WHITE);
-        g.setFont(RenderUtils.font((int) (18 * scale), true));
+        g.setFont(Gfx.font((int) (18 * scale), true));
         g.drawString("YOU", (int) (28 * scale), (int) (70 * scale));
         String st = "CPU - " + oppState;
         g.drawString(st, (int) (w - barW - 22 * scale), (int) (70 * scale));
-        RenderUtils.centerText(g, "ROUND " + round + "   " + (int) Math.max(0, roundTimer) + "s", (int) (w / 2),
-                (int) (46 * scale), RenderUtils.font((int) (22 * scale), true), Color.YELLOW);
+        Gfx.centerText(g, "ROUND " + round + "   " + (int) Math.max(0, roundTimer) + "s", (int) (w / 2),
+                (int) (46 * scale), Gfx.font((int) (22 * scale), true), Color.YELLOW);
         if (hitFlash > 0) {
-            g.setColor(RenderUtils.fade(Color.RED, hitFlash * 0.9));
+            g.setColor(Gfx.fade(Color.RED, hitFlash * 0.9));
             g.fillRect(0, 0, w, h);
         }
         if (boxingOver) {
             g.setColor(new Color(0, 0, 0, 150)); g.fillRect(0, 0, w, h);
-            RenderUtils.centerGlowText(g, banner, w / 2, (int) (h * 0.47),
-                    RenderUtils.font((int) (52 * scale), true), Color.WHITE, new Color(255, 60, 90));
+            Gfx.centerGlowText(g, banner, w / 2, (int) (h * 0.47),
+                    Gfx.font((int) (52 * scale), true), Color.WHITE, new Color(255, 60, 90));
         }
     }
 
-    @Override public void onControllerEvent(int slot, String type, String[] args, ConsoleContext ctx) {
+    @Override public void onControllerEvent(int slot, String type, String[] args, GameContext ctx) {
         if ("EVENT".equals(type) && args.length > 0) {
             String name = args[0];
             if ("1".equals(name)) selectSport(1, ctx);
@@ -848,23 +848,21 @@ public final class SportsGame implements Game {
         }
     }
 
-    @Override public void onKeyDown(int keyCode, ConsoleContext ctx) {
-        if (keyCode == KeyEvent.VK_1) selectSport(1, ctx);
-        else if (keyCode == KeyEvent.VK_2) selectSport(2, ctx);
-        else if (keyCode == KeyEvent.VK_3) selectSport(3, ctx);
-        else if (keyCode == KeyEvent.VK_R) {
+    @Override public void onKeyDown(int keyCode, GameContext ctx) {
+        if (keyCode == Keys.VK_1) selectSport(1, ctx);
+        else if (keyCode == Keys.VK_2) selectSport(2, ctx);
+        else if (keyCode == Keys.VK_3) selectSport(3, ctx);
+        else if (keyCode == Keys.VK_R) {
             if (sport == 1) resetTennis(ctx); else if (sport == 2) resetBowling(ctx); else resetBoxing(ctx);
-        } else if (keyCode == KeyEvent.VK_SPACE) {
+        } else if (keyCode == Keys.VK_SPACE) {
             if (sport == 0) selectSport(1, ctx);
             else if (sport == 1) tennisSwing(ctx, 0.9);
             else if (sport == 2) rollBall(ctx, 1.0);
             else punch(ctx, true, 1.0);
-        } else if (keyCode == KeyEvent.VK_Z) punch(ctx, true, 1.0);
-        else if (keyCode == KeyEvent.VK_X) punch(ctx, false, 1.0);
+        } else if (keyCode == Keys.VK_Z) punch(ctx, true, 1.0);
+        else if (keyCode == Keys.VK_X) punch(ctx, false, 1.0);
     }
-    @Override public void onKeyUp(int keyCode, ConsoleContext ctx) {}
-    @Override public void onMousePressed(int x, int y, ConsoleContext ctx) {}
-    @Override public void onMouseDragged(int x, int y, ConsoleContext ctx) {}
-    @Override public void onMouseReleased(int x, int y, ConsoleContext ctx) {}
+    @Override public void onKeyUp(int keyCode, GameContext ctx) {}
+    @Override public void onPointer(int type, float x, float y, GameContext ctx) {}
     @Override public void dispose() {}
 }

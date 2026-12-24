@@ -1,15 +1,14 @@
-package com.linconsole.desktop.games;
+package com.linconsole.core.games;
 
-import com.linconsole.desktop.ConsoleContext;
-import com.linconsole.desktop.ControllerState;
-import com.linconsole.desktop.Game;
-import com.linconsole.desktop.Protocol;
-import com.linconsole.desktop.RenderUtils;
+import com.linconsole.core.GameContext;
+import com.linconsole.core.ControllerInput;
+import com.linconsole.core.Buttons;
+import com.linconsole.core.Keys;
+import com.linconsole.core.Game;
+import com.linconsole.core.GCanvas;
+import com.linconsole.core.Color;
+import com.linconsole.core.Gfx;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.event.KeyEvent;
-import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -68,8 +67,8 @@ public final class FruitNinjaGame implements Game {
     @Override public Color accent() { return new Color(255, 92, 130); }
     @Override public String controlHint() { return "Swipe on touch pad or swing phone to slice. Avoid bombs!"; }
 
-    @Override public void init(ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height;
+    @Override public void init(GameContext ctx) {
+        w = ctx.width(); h = ctx.height();
         scale = Math.min(w, h) / 720.0;
         gravity = 880 * scale;
         score = 0; lives = 3; combo = 0; comboTimer = 0; slicedCount = 0; bombsHit = 0;
@@ -79,8 +78,8 @@ public final class FruitNinjaGame implements Game {
         ctx.hud(title(), "Score " + score + "  Lives " + lives, controlHint());
     }
 
-    @Override public void update(double dt, ConsoleContext ctx) {
-        w = ctx.width; h = ctx.height;
+    @Override public void update(double dt, GameContext ctx) {
+        w = ctx.width(); h = ctx.height();
         time += dt;
         if (swingCooldown > 0) swingCooldown -= dt;
         if (comboTimer > 0) {
@@ -89,16 +88,16 @@ public final class FruitNinjaGame implements Game {
         }
 
         // Consume phone slice segments
-        for (int s = 0; s < ctx.controllers.length; s++) {
-            ControllerState c = ctx.controllers[s];
+        for (int s = 0; s < ctx.controllers().length; s++) {
+            ControllerInput c = ctx.controllers()[s];
             if (!c.connected) continue;
-            ControllerState.SliceEvent ev;
+            ControllerInput.SliceEvent ev;
             while ((ev = c.pollSlice()) != null) {
                 double x1 = ev.x1 * w, y1 = ev.y1 * h, x2 = ev.x2 * w, y2 = ev.y2 * h;
                 addBlade(x1, y1); addBlade(x2, y2);
                 checkLine(x1, y1, x2, y2, ctx, s);
             }
-            ControllerState.MotionEvent m;
+            ControllerInput.MotionEvent m;
             while ((m = c.pollMotion()) != null) {
                 if ("TAP".equals(m.type)) {
                     double x = m.x * w, y = m.y * h;
@@ -117,8 +116,8 @@ public final class FruitNinjaGame implements Game {
         }
 
         // Keyboard slicing (arrow keys / space) for PC-only play
-        ControllerState first = ctx.primary();
-        if (first != null && first.justPressed(Protocol.BTN_A | Protocol.BTN_B)) {
+        ControllerInput first = ctx.primary();
+        if (first != null && first.justPressed(Buttons.BTN_A | Buttons.BTN_B)) {
             double cx = w * 0.5, cy = h * 0.5;
             checkLine(cx - 400 * scale, cy + 100 * scale, cx + 400 * scale, cy - 100 * scale, ctx, first.slot);
         }
@@ -141,7 +140,7 @@ public final class FruitNinjaGame implements Game {
                 it.remove();
                 if (!f.dead && f.type != 6 && !gameOver) {
                     lives--;
-                    ctx.sound.bump();
+                    ctx.sound("bump");
                     if (lives <= 0) endGame(ctx);
                     else ctx.buzzAll(90);
                 }
@@ -189,7 +188,7 @@ public final class FruitNinjaGame implements Game {
         if (blade.size() > 48) blade.remove(0);
     }
 
-    private void checkLine(double x1, double y1, double x2, double y2, ConsoleContext ctx, int slot) {
+    private void checkLine(double x1, double y1, double x2, double y2, GameContext ctx, int slot) {
         if (gameOver) return;
         int hits = 0;
         for (Iterator<Fruit> it = fruits.iterator(); it.hasNext();) {
@@ -201,7 +200,7 @@ public final class FruitNinjaGame implements Game {
             if (f.type == 6) {
                 bombsHit++;
                 lives = 0;
-                ctx.sound.bomb();
+                ctx.sound("bomb");
                 ctx.buzz(slot, 600);
                 for (int i = 0; i < 45; i++) {
                     double a = Math.random() * Math.PI * 2, sp = (100 + Math.random() * 520) * scale;
@@ -218,7 +217,7 @@ public final class FruitNinjaGame implements Game {
             }
             hits++;
             slicedCount++;
-            ctx.sound.splat();
+            ctx.sound("splat");
             ctx.buzz(slot, 45);
             for (int i = 0; i < 20; i++) {
                 double a = Math.random() * Math.PI * 2, sp = (60 + Math.random() * 340) * scale;
@@ -237,14 +236,14 @@ public final class FruitNinjaGame implements Game {
                 int bonus = hits * 10 * combo;
                 score += bonus;
                 pops.add(new Pop(hits + "x COMBO! +" + bonus, w * 0.5, h * 0.22, Color.YELLOW));
-                ctx.sound.score();
+                ctx.sound("score");
             }
             score += hits * 10;
             if (score > best) { best = score; ctx.setBest("best.fruit", best); }
         }
     }
 
-    private void endGame(ConsoleContext ctx) {
+    private void endGame(GameContext ctx) {
         gameOver = true;
         ctx.buzzAll(400);
     }
@@ -254,30 +253,30 @@ public final class FruitNinjaGame implements Game {
         double dx = x2 - x1, dy = y2 - y1;
         double len2 = dx * dx + dy * dy;
         double t = len2 < 1e-6 ? 0 : ((cx - x1) * dx + (cy - y1) * dy) / len2;
-        t = RenderUtils.clamp(t, 0, 1);
+        t = Gfx.clamp(t, 0, 1);
         double px = x1 + t * dx, py = y1 + t * dy;
         return (px - cx) * (px - cx) + (py - cy) * (py - cy) <= r * r;
     }
 
-    @Override public void render(Graphics2D g, int w, int h, ConsoleContext ctx) {
+    @Override public void render(GCanvas g, int w, int h, GameContext ctx) {
         this.w = w; this.h = h;
         scale = Math.min(w, h) / 720.0;
-        RenderUtils.aa(g);
+        Gfx.aa(g);
         // Dojo-like bamboo background
-        RenderUtils.gradient(g, 0, 0, w, h, new Color(24, 14, 34), new Color(58, 21, 42));
-        g.setColor(RenderUtils.fade(new Color(255, 110, 150), 0.07));
+        Gfx.gradient(g, 0, 0, w, h, new Color(24, 14, 34), new Color(58, 21, 42));
+        g.setColor(Gfx.fade(new Color(255, 110, 150), 0.07));
         for (int i = 0; i < 10; i++) {
             int bx = (int) ((i * 0.113 + 0.02) * w);
             g.fillRect(bx, 0, (int) (26 * scale), h);
         }
-        g.setColor(RenderUtils.fade(Color.BLACK, 0.35));
+        g.setColor(Gfx.fade(Color.BLACK, 0.35));
         g.fillRect(0, (int) (h * 0.86), w, (int) (h * 0.14));
 
         // Score HUD
         g.setColor(Color.WHITE);
-        g.setFont(RenderUtils.font((int) (44 * scale), true));
+        g.setFont(Gfx.font((int) (44 * scale), true));
         g.drawString(String.valueOf(score), (int) (34 * scale), (int) (62 * scale));
-        g.setFont(RenderUtils.font((int) (20 * scale), false));
+        g.setFont(Gfx.font((int) (20 * scale), false));
         g.setColor(new Color(255, 200, 215));
         g.drawString("BEST " + best + "   SLICED " + slicedCount, (int) (34 * scale), (int) (92 * scale));
         for (int i = 0; i < 3; i++) {
@@ -286,23 +285,23 @@ public final class FruitNinjaGame implements Game {
         }
 
         for (Fruit f : fruits) {
-            Graphics2D g2 = (Graphics2D) g.create();
+            GCanvas g2 = g.create();
             g2.translate(f.x, f.y);
             g2.rotate(f.rot);
             if (f.type == 6) {
                 g2.setColor(new Color(25, 26, 34));
                 g2.fillOval((int) -f.r, (int) -f.r, (int) (f.r * 2), (int) (f.r * 2));
                 g2.setColor(Color.RED);
-                g2.setFont(RenderUtils.font((int) (f.r * 1.0), true));
-                int tw = g2.getFontMetrics().stringWidth("!");
+                g2.setFont(Gfx.font((int) (f.r * 1.0), true));
+                int tw = g2.stringWidth("!");
                 g2.drawString("!", -tw / 2, (int) (f.r * 0.36));
                 g2.setColor(new Color(255, 190, 40));
-                g2.setStroke(new java.awt.BasicStroke((int) (4 * scale)));
+                g2.setStrokeWidth((float) ((int) (4 * scale)));
                 g2.drawArc((int) (-f.r * 0.8), (int) (-f.r * 1.1), (int) (f.r * 1.6), (int) (f.r * 0.9), 200, 140);
             } else {
                 g2.setColor(COLORS[f.type]);
                 g2.fillOval((int) -f.r, (int) -f.r, (int) (f.r * 2), (int) (f.r * 2));
-                g2.setColor(RenderUtils.fade(Color.WHITE, 0.25));
+                g2.setColor(Gfx.fade(Color.WHITE, 0.25));
                 g2.fillOval((int) (-f.r * 0.65), (int) (-f.r * 0.7), (int) (f.r * 0.7), (int) (f.r * 0.5));
                 g2.setColor(new Color(50, 110, 40));
                 g2.fillRect((int) (-3 * scale), (int) (-f.r - 9 * scale), (int) (6 * scale), (int) (12 * scale));
@@ -318,22 +317,22 @@ public final class FruitNinjaGame implements Game {
         }
 
         for (Particle p : particles) {
-            g.setColor(RenderUtils.fade(p.color, p.life / p.maxLife));
+            g.setColor(Gfx.fade(p.color, p.life / p.maxLife));
             g.fillOval((int) (p.x - p.r), (int) (p.y - p.r), (int) (p.r * 2), (int) (p.r * 2));
         }
         for (Pop p : pops) {
-            g.setColor(RenderUtils.fade(p.color, p.life));
-            g.setFont(RenderUtils.font((int) (28 * scale), true));
-            int tw = g.getFontMetrics().stringWidth(p.text);
+            g.setColor(Gfx.fade(p.color, p.life));
+            g.setFont(Gfx.font((int) (28 * scale), true));
+            int tw = g.stringWidth(p.text);
             g.drawString(p.text, (int) (p.x - tw / 2), (int) p.y);
         }
 
         // Glowing blade trail
         if (blade.size() > 1) {
             for (int pass = 0; pass < 3; pass++) {
-                g.setStroke(new java.awt.BasicStroke((float) ((12 - pass * 4) * scale),
-                        java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-                g.setColor(pass == 2 ? Color.WHITE : RenderUtils.fade(new Color(120, 235, 255), 0.45 - pass * 0.1));
+                g.setStrokeWidth((float) ((12 - pass * 4) * scale));
+                g.setStrokeCapRound();
+                g.setColor(pass == 2 ? Color.WHITE : Gfx.fade(new Color(120, 235, 255), 0.45 - pass * 0.1));
                 for (int i = 1; i < blade.size(); i++) {
                     BladePoint a = blade.get(i - 1), b = blade.get(i);
                     double alpha = 1 - (System.currentTimeMillis() - b.t) / 260.0;
@@ -346,36 +345,39 @@ public final class FruitNinjaGame implements Game {
         if (gameOver) {
             g.setColor(new Color(0, 0, 0, 150));
             g.fillRect(0, 0, w, h);
-            RenderUtils.centerGlowText(g, "GAME OVER", w / 2, (int) (h * 0.42),
-                    RenderUtils.font((int) (72 * scale), true), Color.WHITE, new Color(255, 60, 110));
-            RenderUtils.centerText(g, "FINAL SCORE " + score + "   BEST " + best, w / 2, (int) (h * 0.52),
-                    RenderUtils.font((int) (30 * scale), true), Color.YELLOW);
-            RenderUtils.centerText(g, "Press A / HOME or tap RESTART to play again", w / 2, (int) (h * 0.60),
-                    RenderUtils.font((int) (20 * scale), false), new Color(210, 220, 240));
+            Gfx.centerGlowText(g, "GAME OVER", w / 2, (int) (h * 0.42),
+                    Gfx.font((int) (72 * scale), true), Color.WHITE, new Color(255, 60, 110));
+            Gfx.centerText(g, "FINAL SCORE " + score + "   BEST " + best, w / 2, (int) (h * 0.52),
+                    Gfx.font((int) (30 * scale), true), Color.YELLOW);
+            Gfx.centerText(g, "Press A / HOME or tap RESTART to play again", w / 2, (int) (h * 0.60),
+                    Gfx.font((int) (20 * scale), false), new Color(210, 220, 240));
         }
     }
 
-    @Override public void onControllerEvent(int slot, String type, String[] args, ConsoleContext ctx) {
+    @Override public void onControllerEvent(int slot, String type, String[] args, GameContext ctx) {
         if ("EVENT".equals(type) && args.length >= 1 && ("RESTART".equals(args[0]) || "A".equals(args[0]) || "HOME".equals(args[0]))) {
             if (gameOver) init(ctx);
         }
     }
 
-    @Override public void onKeyDown(int keyCode, ConsoleContext ctx) {
-        if (gameOver && (keyCode == KeyEvent.VK_SPACE || keyCode == KeyEvent.VK_ENTER || keyCode == KeyEvent.VK_ESCAPE)) init(ctx);
-        if (keyCode == KeyEvent.VK_SPACE) {
+    @Override public void onKeyDown(int keyCode, GameContext ctx) {
+        if (gameOver && (keyCode == Keys.VK_SPACE || keyCode == Keys.VK_ENTER || keyCode == Keys.VK_ESCAPE)) init(ctx);
+        if (keyCode == Keys.VK_SPACE) {
             double cx = w * 0.5, cy = h * 0.5;
             checkLine(cx - 420 * scale, cy + 100 * scale, cx + 420 * scale, cy - 100 * scale, ctx, 0);
         }
     }
-    @Override public void onKeyUp(int keyCode, ConsoleContext ctx) {}
-    @Override public void onMousePressed(int x, int y, ConsoleContext ctx) {
-        mouseDown = true; lastMouseX = x; lastMouseY = y; addBlade(x, y);
+    @Override public void onKeyUp(int keyCode, GameContext ctx) {}
+    @Override public void onPointer(int type, float x, float y, GameContext ctx) {
+        if (type == 0) {
+            mouseDown = true; lastMouseX = x; lastMouseY = y; addBlade(x, y);
+        } else if (type == 1 && mouseDown) {
+            addBlade(x, y);
+            checkLine(lastMouseX, lastMouseY, x, y, ctx, 0);
+            lastMouseX = x; lastMouseY = y;
+        } else if (type == 2) {
+            mouseDown = false;
+        }
     }
-    @Override public void onMouseDragged(int x, int y, ConsoleContext ctx) {
-        if (mouseDown) { addBlade(x, y); checkLine(lastMouseX, lastMouseY, x, y, ctx, 0); }
-        lastMouseX = x; lastMouseY = y;
-    }
-    @Override public void onMouseReleased(int x, int y, ConsoleContext ctx) { mouseDown = false; }
     @Override public void dispose() {}
 }
