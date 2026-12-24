@@ -31,7 +31,7 @@ public final class ControllerState {
     public volatile long latencyMs = 0;
 
     // Latest continuous state (normalized tilt -1..1, raw accel m/s^2, gyro rad/s, stick -1..1)
-    public volatile double tiltX, tiltY, yaw;
+    public volatile double tiltX, tiltY, yaw, roll, pitch, pointerX, pointerY;
     public volatile double ax, ay, az;
     public volatile double gx, gy, gz;
     public volatile double stickX, stickY;
@@ -52,7 +52,8 @@ public final class ControllerState {
         this.name = name;
         this.ip = ip;
         this.lastSeen = System.currentTimeMillis();
-        this.tiltX = this.tiltY = this.yaw = 0;
+        this.tiltX = this.tiltY = this.yaw = this.roll = this.pitch = 0;
+        this.pointerX = this.pointerY = 0;
         this.ax = 0; this.ay = 9.81; this.az = 0;
         this.gx = this.gy = this.gz = 0;
         this.stickX = this.stickY = 0;
@@ -73,8 +74,11 @@ public final class ControllerState {
     public synchronized void updateState(double tiltX, double tiltY, double yaw,
                                          double ax, double ay, double az,
                                          double gx, double gy, double gz,
-                                         double stickX, double stickY, long buttons, long latencyMs) {
+                                         double stickX, double stickY, long buttons, long latencyMs,
+                                         double pointerX, double pointerY, double roll, double pitch) {
         this.tiltX = tiltX; this.tiltY = tiltY; this.yaw = yaw;
+        this.pointerX = pointerX; this.pointerY = pointerY;
+        this.roll = roll; this.pitch = pitch;
         this.ax = ax; this.ay = ay; this.az = az;
         this.gx = gx; this.gy = gy; this.gz = gz;
         this.stickX = stickX; this.stickY = stickY;
@@ -82,6 +86,13 @@ public final class ControllerState {
         this.buttons = buttons;
         this.lastSeen = System.currentTimeMillis();
         this.latencyMs = latencyMs;
+    }
+
+    public synchronized void updateState(double tiltX, double tiltY, double yaw,
+                                         double ax, double ay, double az,
+                                         double gx, double gy, double gz,
+                                         double stickX, double stickY, long buttons, long latencyMs) {
+        updateState(tiltX, tiltY, yaw, ax, ay, az, gx, gy, gz, stickX, stickY, buttons, latencyMs, 0, 0, 0, 0);
     }
 
     public synchronized void addSlice(double x1, double y1, double x2, double y2) {

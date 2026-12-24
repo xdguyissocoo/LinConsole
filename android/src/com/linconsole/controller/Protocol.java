@@ -19,6 +19,7 @@ public final class Protocol {
     public static final long BTN_MINUS = 1L << 7;
     public static final long BTN_HOME = 1L << 8;
 
+    public static final String C_DISCOVER = "DISCOVER";
     public static final String C_PAIR = "PAIR";
     public static final String C_JOIN = "JOIN";
     public static final String C_STATE = "STATE";

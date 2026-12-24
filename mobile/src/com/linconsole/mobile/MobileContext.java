@@ -38,9 +38,16 @@ public final class MobileContext implements GameContext {
     public boolean isVibrationEnabled() { return vibrationEnabled; }
     public String hudLine() {
         StringBuilder sb = new StringBuilder();
-        if (!hud1.isEmpty()) sb.append(hud1);
-        if (!hud2.isEmpty()) { if (sb.length() > 0) sb.append("  •  "); sb.append(hud2); }
+        appendHud(sb, hud1);
+        appendHud(sb, hud2);
+        appendHud(sb, hud3);
         return sb.toString();
+    }
+
+    private static void appendHud(StringBuilder sb, String line) {
+        if (line == null || line.isEmpty()) return;
+        if (sb.length() > 0) sb.append("  •  ");
+        sb.append(line);
     }
 
     @Override public int width() { return w; }
@@ -48,7 +55,11 @@ public final class MobileContext implements GameContext {
     @Override public ControllerInput[] controllers() { return inputs; }
     @Override public ControllerInput primary() { return inputs[0]; }
     @Override public void goHome() { homeAction.run(); }
-    @Override public void hud(String l1, String l2, String l3) { hud1 = l1; hud2 = l2; hud3 = l3; }
+    @Override public void hud(String l1, String l2, String l3) {
+        hud1 = l1 == null ? "" : l1;
+        hud2 = l2 == null ? "" : l2;
+        hud3 = l3 == null ? "" : l3;
+    }
 
     @Override public void buzz(int slot, int ms) { vibrate(ms); }
     @Override public void buzzAll(int ms) { vibrate(ms); }
@@ -74,12 +85,10 @@ public final class MobileContext implements GameContext {
     @Override public void sound(String name) {
         if (!soundEnabled) return;
         double f1 = 440, f2 = 660; int ms = 110; double vol = 0.28; String shape = "sine";
-        if ("splat".equals(name)) { f1 = 420; f2 = 130; ms = 130; shape = "sine"; }
-        else if ("bomb".equals(name)) { f1 = 160; f2 = 35; ms = 400; vol = 0.5; shape = "noise"; }
+        if ("bomb".equals(name)) { f1 = 160; f2 = 35; ms = 400; vol = 0.5; shape = "noise"; }
         else if ("score".equals(name)) { f1 = 660; f2 = 990; ms = 130; }
         else if ("hit".equals(name)) { f1 = 260; f2 = 70; ms = 140; shape = "noise"; }
         else if ("swing".equals(name) || "slice".equals(name)) { f1 = 900; f2 = 260; ms = 100; shape = "noise"; }
-        else if ("boost".equals(name)) { f1 = 200; f2 = 880; ms = 300; shape = "saw"; }
         else if ("bump".equals(name)) { f1 = 180; f2 = 60; ms = 170; shape = "square"; }
         else if ("go".equals(name)) { f1 = 880; f2 = 1320; ms = 250; }
         else if ("countdown".equals(name)) { f1 = f2 = 440; ms = 130; }

@@ -1,5 +1,6 @@
 package com.linconsole.controller;
 
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -12,13 +13,14 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** LAN console discovery + paired TCP controller channel (LINKCTRL-style local mode). */
+/** Bidirectional LAN console discovery + token-gated TCP controller channel. */
 public final class ControllerClient {
     public static final class ConsoleInfo {
         public String name, ip, deviceId, pin, gameId;
@@ -48,13 +50,15 @@ public final class ControllerClient {
     private final Map<String, ConsoleInfo> discovered = new ConcurrentHashMap<String, ConsoleInfo>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Handler worker;
+    private final List<String> probeTargets = new ArrayList<String>();
 
     private DatagramSocket discoverySocket;
+    private WifiManager.MulticastLock multicastLock;
     private volatile boolean running, connected;
     private volatile Socket socket;
     private volatile BufferedWriter writer;
-    private volatile String token = "", nickname = "Phone Remote", pcIp = "";
-    private volatile int slot = -1;
+    private volatile String token = "", nickname = "Wii Remote", pcIp = "";
+    private volatile int slot = -1, pcPort = Protocol.TCP_PORT;
     private final Object writeLock = new Object();
 
     public ControllerClient(String deviceId, String nickname, Listener listener) {
@@ -66,8 +70,14 @@ public final class ControllerClient {
         worker = new Handler(th.getLooper());
     }
 
+    public void setMulticastLock(WifiManager.MulticastLock lock) { this.multicastLock = lock; }
+    public void addProbeTarget(String ip) {
+        if (ip != null && !ip.isEmpty() && !probeTargets.contains(ip)) probeTargets.add(ip);
+    }
+
     public void startDiscovery() {
         running = true;
+        acquireLock();
         try {
             discoverySocket = new DatagramSocket(null);
             discoverySocket.setReuseAddress(true);
@@ -76,17 +86,29 @@ public final class ControllerClient {
         } catch (Exception e) {
             try { if (discoverySocket != null) discoverySocket.close(); } catch (Exception ignored) {}
             discoverySocket = null;
-            status("Discovery unavailable (use manual IP)", false);
+            status("Discovery socket unavailable - enter PC IP manually", false);
         }
         if (discoverySocket != null) worker.post(this::discoverLoop);
         worker.post(this::keepAliveLoop);
+    }
+
+    private void acquireLock() {
+        try { if (multicastLock != null && !multicastLock.isHeld()) multicastLock.acquire(); }
+        catch (Exception ignored) {}
+    }
+
+    /** Forget the pairing and stop all networking (used by Disconnect). */
+    public void disconnect() {
+        token = "";
+        closeSocket();
+        connected = false;
     }
 
     public void stop() {
         running = false;
         connected = false;
         closeSocket();
-        if (discoverySocket != null) { discoverySocket.close(); discoverySocket = null; }
+        if (discoverySocket != null) { try { discoverySocket.close(); } catch (Exception ignored) {} discoverySocket = null; }
     }
 
     public boolean isConnected() { return connected; }
@@ -96,36 +118,40 @@ public final class ControllerClient {
     public List<ConsoleInfo> getConsoles() { return new ArrayList<ConsoleInfo>(discovered.values()); }
 
     /** Pair with a console using the 6-digit PIN shown on the TV/PC screen. */
-    public void connect(final String ip, final int tcpPort, final String pin, final String nick) {
-        this.nickname = nick == null || nick.isEmpty() ? "Phone Remote" : nick;
+    public void connect(final String ip, final int port, final String pin, final String nick) {
+        this.nickname = nick == null || nick.isEmpty() ? "Wii Remote" : nick;
         this.pcIp = ip;
+        this.pcPort = port > 0 ? port : Protocol.TCP_PORT;
         this.token = "";
-        worker.post(() -> doConnect(ip, tcpPort, pin));
+        addProbeTarget(ip);
+        worker.post(() -> doConnect(ip, pcPort, pin));
     }
 
     /** Reconnect with an existing pairing token (no PIN needed). */
     public void reconnect() {
         if (token.isEmpty() || pcIp.isEmpty()) return;
-        worker.post(() -> doJoin(pcIp, Protocol.TCP_PORT, token));
+        worker.post(() -> doJoin(pcIp, pcPort, token));
     }
 
-    private void doConnect(String ip, int tcpPort, String pin) {
-        status("Connecting to " + ip + "...", false);
+    private void doConnect(String ip, int port, String pin) {
+        status("Connecting to " + ip + ":" + port + "...", false);
         Socket s = null;
         try {
             s = new Socket();
-            s.connect(new InetSocketAddress(ip, tcpPort > 0 ? tcpPort : Protocol.TCP_PORT), 3500);
+            s.connect(new InetSocketAddress(ip, port > 0 ? port : Protocol.TCP_PORT), 4000);
             s.setTcpNoDelay(true);
-            s.setSoTimeout(5000);
+            s.setSoTimeout(6000);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), "UTF-8"));
             sendRaw(out, Protocol.join(Protocol.C_PAIR, deviceId, nickname, pin));
             String line = in.readLine();
             String[] a = Protocol.split(line);
             if (a.length < 1 || !Protocol.S_PAIR_OK.equals(a[0])) {
-                String reason = a.length > 1 ? a[1] : "pair-failed";
-                status("Pair failed: " + reason, false);
-                message(Protocol.S_PAIR_FAIL, a);
+                String code = a.length > 1 ? a[1] : "no-response";
+                String reason = "wrong-pin".equals(code) ? "Wrong PIN - check TV screen and press R for a new one"
+                        : "console-full".equals(code) ? "All 4 controller slots are in use"
+                        : "Pair failed: " + code;
+                status(reason, false);
                 s.close();
                 return;
             }
@@ -133,19 +159,21 @@ public final class ControllerClient {
             int newSlot = Protocol.i(a, 2, 0);
             s.setSoTimeout(0);
             startSession(s, in, out, newToken, newSlot);
-            status("Paired as P" + (newSlot + 1) + "!", true);
+            status("Paired as P" + (newSlot + 1) + "  •  " + ip, true);
+        } catch (java.net.SocketTimeoutException e) {
+            status("Timed out connecting to " + ip + " - check PC IP / firewall", false);
+            try { if (s != null) s.close(); } catch (Exception ignored) {}
         } catch (Exception e) {
             status("Connect failed: " + e.getMessage(), false);
             try { if (s != null) s.close(); } catch (Exception ignored) {}
         }
     }
 
-    private void doJoin(String ip, int tcpPort, String tok) {
-        status("Reconnecting...", false);
+    private void doJoin(String ip, int port, String tok) {
         Socket s = null;
         try {
             s = new Socket();
-            s.connect(new InetSocketAddress(ip, tcpPort), 3000);
+            s.connect(new InetSocketAddress(ip, port > 0 ? port : Protocol.TCP_PORT), 3000);
             s.setTcpNoDelay(true);
             s.setSoTimeout(5000);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
@@ -154,17 +182,22 @@ public final class ControllerClient {
             String line = in.readLine();
             String[] a = Protocol.split(line);
             if (a.length < 1 || !Protocol.S_JOIN_OK.equals(a[0])) {
-                status("Reconnect failed: re-pair with PIN", false);
                 s.close();
-                this.token = "";
+                if (a.length > 1 && "not-paired".equals(a[1])) {
+                    this.token = "";
+                    status("Pairing expired - tap CONNECT with the PIN", false);
+                } else {
+                    status("Reconnect rejected - tap CONNECT with the PIN", false);
+                }
                 return;
             }
             s.setSoTimeout(0);
-            startSession(s, in, out, tok, Protocol.i(a, 1, 0));
-            status("Reconnected as P" + (Protocol.i(a, 1, 0) + 1), true);
+            int sl = Protocol.i(a, 1, 0);
+            startSession(s, in, out, tok, sl);
+            status("Reconnected as P" + (sl + 1) + "  •  " + ip, true);
         } catch (Exception e) {
-            status("Waiting for console...", false);
             try { if (s != null) s.close(); } catch (Exception ignored) {}
+            status("Waiting for console (" + ip + ")...", false);
         }
     }
 
@@ -184,21 +217,20 @@ public final class ControllerClient {
             while (running && (line = in.readLine()) != null) {
                 String[] a = Protocol.split(line);
                 if (a.length == 0) continue;
-                String type = a[0];
-                if (Protocol.S_KICK.equals(type)) {
+                if (Protocol.S_KICK.equals(a[0])) {
                     status("Disconnected by console", false);
-                    message(type, a);
+                    message(a[0], a);
                     break;
                 }
-                message(type, a);
+                message(a[0], a);
             }
         } catch (Exception ignored) {}
         if (socket == s) {
             connected = false;
-            token = "";
             socket = null;
             writer = null;
-            status("Disconnected - tap Reconnect or pair again", false);
+            // Keep token so keepAliveLoop can transparently rejoin after a Wi-Fi blip
+            status(token.isEmpty() ? "Disconnected - tap CONNECT to pair" : "Connection lost - reconnecting...", false);
             message("DISCONNECTED", new String[0]);
         }
         try { s.close(); } catch (Exception ignored) {}
@@ -206,8 +238,14 @@ public final class ControllerClient {
 
     private void discoverLoop() {
         byte[] buf = new byte[1024];
+        long lastProbe = 0;
         while (running && discoverySocket != null) {
             try {
+                long now = System.currentTimeMillis();
+                if (now - lastProbe > 1400) {
+                    lastProbe = now;
+                    sendProbes();
+                }
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 discoverySocket.receive(pkt);
                 String msg = new String(pkt.getData(), 0, pkt.getLength(), "UTF-8").trim();
@@ -215,6 +253,8 @@ public final class ControllerClient {
                 if (a.length >= 2 && Protocol.S_BEACON.equals(a[0]) && Protocol.MAGIC.equals(a[1])) {
                     ConsoleInfo info = new ConsoleInfo(a, pkt.getAddress().getHostAddress());
                     discovered.put(info.ip, info);
+                    // Remember the exact IP the beacon came from for deterministic TCP pairing
+                    addProbeTarget(info.ip);
                     publishDiscovery();
                 }
             } catch (Exception e) {
@@ -223,9 +263,24 @@ public final class ControllerClient {
         }
     }
 
+    private void sendProbes() {
+        try {
+            byte[] probe = (Protocol.C_DISCOVER + "\n").getBytes(StandardCharsets.UTF_8);
+            List<String> targets = new ArrayList<String>(probeTargets);
+            targets.add("255.255.255.255");
+            for (String t : targets) {
+                try {
+                    DatagramPacket p = new DatagramPacket(probe, probe.length, InetAddress.getByName(t), Protocol.UDP_PORT);
+                    discoverySocket.send(p);
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void keepAliveLoop() {
         while (running) {
-            try { Thread.sleep(1500); } catch (InterruptedException e) { break; }
+            try { Thread.sleep(1200); } catch (InterruptedException e) { break; }
+            acquireLock();
             Iterator<ConsoleInfo> it = discovered.values().iterator();
             boolean changed = false;
             while (it.hasNext()) {
@@ -235,7 +290,7 @@ public final class ControllerClient {
             if (connected) {
                 send(Protocol.join(Protocol.C_PING));
             } else if (!token.isEmpty() && !pcIp.isEmpty()) {
-                doJoin(pcIp, Protocol.TCP_PORT, token);
+                doJoin(pcIp, pcPort, token);
             }
         }
     }
@@ -270,12 +325,21 @@ public final class ControllerClient {
     public void sendState(double tiltX, double tiltY, double yaw,
                           double ax, double ay, double az,
                           double gx, double gy, double gz,
-                          double stickX, double stickY, long buttons) {
+                          double stickX, double stickY, long buttons,
+                          double pointerX, double pointerY, double roll, double pitch) {
         send(Protocol.join(Protocol.C_STATE,
                 String.valueOf(tiltX), String.valueOf(tiltY), String.valueOf(yaw),
                 String.valueOf(ax), String.valueOf(ay), String.valueOf(az),
                 String.valueOf(gx), String.valueOf(gy), String.valueOf(gz),
-                String.valueOf(stickX), String.valueOf(stickY), String.valueOf(buttons)));
+                String.valueOf(stickX), String.valueOf(stickY), String.valueOf(buttons),
+                String.valueOf(pointerX), String.valueOf(pointerY), String.valueOf(roll), String.valueOf(pitch)));
+    }
+
+    public void sendState(double tiltX, double tiltY, double yaw,
+                          double ax, double ay, double az,
+                          double gx, double gy, double gz,
+                          double stickX, double stickY, long buttons) {
+        sendState(tiltX, tiltY, yaw, ax, ay, az, gx, gy, gz, stickX, stickY, buttons, 0, 0, 0, 0);
     }
 
     public void sendMotion(String type, double power, double x, double y) {

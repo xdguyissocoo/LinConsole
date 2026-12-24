@@ -2,8 +2,6 @@ package com.linconsole.desktop;
 
 import com.linconsole.core.Game;
 import com.linconsole.core.GCanvas;
-import com.linconsole.core.games.FruitNinjaGame;
-import com.linconsole.core.games.KartRacerGame;
 import com.linconsole.core.games.SportsGame;
 
 import javax.swing.JFrame;
@@ -35,7 +33,7 @@ import java.util.List;
 
 /** LinConsole - a living-room game console for your Linux desktop with phone motion controllers. */
 public final class LinConsole {
-    private static final String VERSION = "1.0.1";
+    private static final String VERSION = "1.1.0";
 
     private final JFrame frame;
     private final Canvas canvas;
@@ -48,6 +46,7 @@ public final class LinConsole {
 
     private Game activeGame;
     private int selected = 0;
+    private final java.util.Queue<String[]> phoneEvents = new java.util.concurrent.ConcurrentLinkedQueue<String[]>();
     private double bootT, t, flash;
     private boolean booting = true, fullscreen = true;
     private String status = "Ready";
@@ -80,13 +79,11 @@ public final class LinConsole {
                 log("Remote P" + (slot + 1) + " disconnected");
             }
             @Override public void onConsoleMessage(int slot, String type, String[] args) {
-                handlePhoneEvent(args);
+                phoneEvents.add(args); // handled on the render/update thread
             }
             @Override public void onLog(String message) { log(message); }
         });
-        games.add(new FruitNinjaGame());
         games.add(new SportsGame());
-        games.add(new KartRacerGame());
 
         frame = new JFrame("LinConsole " + VERSION);
         canvas = new Canvas();
@@ -251,33 +248,22 @@ public final class LinConsole {
     private void handlePhoneEvent(String[] args) {
         if (args.length == 0) return;
         String cmd = args[0];
-        if ("LAUNCH".equals(cmd) && args.length > 1) {
-            String id = args[1];
-            for (int i = 0; i < games.size(); i++) {
-                if (games.get(i).id().equals(id)) { selected = i; launch(i); return; }
-            }
+        if ("LAUNCH".equals(cmd)) {
+            if (activeGame == null) launch(0);
         } else if ("HOME".equals(cmd)) {
-            if (activeGame == null || activeGame.id().equals("fruit") || activeGame.id().equals("kart")) goHome();
-            else {
-                // Sports has sub-menu; HOME exits to console
-                goHome();
-            }
-        } else if ("SELECT_L".equals(cmd) || "LEFT".equals(cmd)) {
-            if (activeGame == null) selected = (selected + games.size() - 1) % games.size();
-        } else if ("SELECT_R".equals(cmd) || "RIGHT".equals(cmd)) {
-            if (activeGame == null) selected = (selected + 1) % games.size();
+            goHome();
         } else if ("RESTART".equals(cmd)) {
             if (activeGame != null) activeGame.init(ctx);
-        } else if ("1".equals(cmd)) {
-            if (activeGame == null) launch(0); else games.get(1).init(ctx);
-        } else if ("2".equals(cmd)) {
-            if (activeGame == null) launch(1);
-        } else if ("3".equals(cmd)) {
-            if (activeGame == null) launch(2);
+        } else if ("1".equals(cmd) || "2".equals(cmd) || "3".equals(cmd)) {
+            if (activeGame == null) launch(0);
+            activeGame.onControllerEvent(0, "EVENT", new String[]{cmd}, ctx);
+            status = "LinSports 3D  •  " + (cmd.equals("1") ? "Tennis" : cmd.equals("2") ? "Bowling" : "Boxing");
         }
     }
 
     private void update(double dt) {
+        String[] pe;
+        while ((pe = phoneEvents.poll()) != null) handlePhoneEvent(pe);
         ctx.resize(w, h);
         ctx.syncControllers();
         // Phone events for home navigation
@@ -299,8 +285,8 @@ public final class LinConsole {
                 ControllerState.SliceEvent s;
                 while ((s = c.pollSlice()) != null) { /* ignore while in menu */ }
             }
-            server.sendHud("LinConsole Home", "PIN " + server.getPin() + "  |  " + server.connectedCount() + " remote(s)",
-                    "Choose a game: Fruit Slice / LinSports / Turbo Kart");
+            server.sendHud("LINSPORTS 3D", "PIN " + server.getPin() + "  |  " + server.connectedCount() + " remote(s)",
+                    "Press A / Play to start  •  1 Tennis  2 Bowling  3 Boxing");
         } else {
             // Dispatch discrete phone messages before physics so all games see them once.
             for (ControllerState c : server.states) {
@@ -343,7 +329,7 @@ public final class LinConsole {
         RenderUtils.centerGlowText(g, "LinConsole", w / 2, (int) (h * 0.46),
                 RenderUtils.font((int) (88 * s), true),
                 RenderUtils.fade(Color.WHITE, a), RenderUtils.fade(new Color(60, 210, 255), a));
-        RenderUtils.centerText(g, "VERSION " + VERSION + "  •  PHONE MOTION CONSOLE", w / 2, (int) (h * 0.54),
+        RenderUtils.centerText(g, "VERSION " + VERSION + "  •  3D LINSPORTS  •  WII MOTION REMOTE", w / 2, (int) (h * 0.54),
                 RenderUtils.font((int) (20 * s), false), RenderUtils.fade(new Color(160, 215, 255), a));
         RenderUtils.centerText(g, "Starting LAN controller server...", w / 2, (int) (h * 0.64),
                 RenderUtils.font((int) (16 * s), false), new Color(130, 160, 190));
@@ -352,9 +338,9 @@ public final class LinConsole {
 
     private int[] cardRect(int i) {
         double s = Math.min(w, h) / 720.0;
-        double cw = 300 * s, gap = 26 * s;
+        double cw = Math.min(460 * s, w * 0.50), gap = 26 * s;
         double total = cw * games.size() + gap * (games.size() - 1);
-        double x0 = (w - total) / 2;
+        double x0 = (w - total) / 2 - 120 * s;
         double y = h * 0.30;
         return new int[]{(int) (x0 + i * (cw + gap)), (int) y, (int) cw, (int) (310 * s)};
     }
@@ -374,56 +360,52 @@ public final class LinConsole {
         }
 
         // Header
-        RenderUtils.centerGlowText(g, "LinConsole", w / 2, (int) (66 * s),
-                RenderUtils.font((int) (54 * s), true), Color.WHITE, new Color(45, 200, 255));
-        g.setFont(RenderUtils.font((int) (15 * s), false));
-        g.setColor(new Color(150, 190, 230));
+        RenderUtils.centerGlowText(g, "LinConsole", w / 2, (int) (62 * s),
+                RenderUtils.font((int) (52 * s), true), Color.WHITE, new Color(45, 200, 255));
+        RenderUtils.centerText(g, "3D LINSPORTS  •  TENNIS / BOWLING / BOXING  •  VERTICAL WII MOTION REMOTE",
+                w / 2, (int) (92 * s), RenderUtils.font((int) (15 * s), true), new Color(90, 230, 160));
         String clock = new SimpleDateFormat("HH:mm").format(new Date());
         RenderUtils.centerText(g, "HOME  •  " + clock + "  •  " + lanIp + ":" + Protocol.TCP_PORT
                 + "  •  " + server.connectedCount() + "/" + Protocol.MAX_SLOTS + " REMOTES  •  "
                 + (sound.isEnabled() ? "SOUND ON" : "MUTED"),
-                w / 2, (int) (96 * s), RenderUtils.font((int) (15 * s), false), new Color(150, 190, 230));
+                w / 2, (int) (116 * s), RenderUtils.font((int) (14 * s), false), new Color(150, 190, 230));
 
-        // Game cards
-        Color[] accents = {new Color(255, 92, 130), new Color(60, 220, 130), new Color(255, 195, 45)};
-        for (int i = 0; i < games.size(); i++) {
-            int[] r = cardRect(i);
-            boolean sel = (i == selected);
-            double pulse = sel ? 0.5 + 0.5 * Math.sin(t * 4) : 0;
-            RenderUtils.roundRectBorder(g, r[0], r[1], r[2], r[3], 20 * s,
-                    new Color(15, 24, 42, 225),
-                    sel ? new Color(accents[i].getRed(), accents[i].getGreen(), accents[i].getBlue(),
-                            (int) (150 + pulse * 105)) : new Color(70, 90, 120, 140),
-                    sel ? (float) (3.5 * s) : (float) (1.5 * s));
-            drawCardArt(g, i, r[0] + r[2] / 2.0, r[1] + 95 * s, accents[i], s);
-            RenderUtils.centerText(g, games.get(i).title(), r[0] + r[2] / 2, (int) (r[1] + 210 * s),
-                    RenderUtils.font((int) (27 * s), true), Color.WHITE);
-            RenderUtils.centerText(g, games.get(i).subtitle(), r[0] + r[2] / 2, (int) (r[1] + 240 * s),
-                    RenderUtils.font((int) (14 * s), false), new Color(180, 205, 230));
-            RenderUtils.roundRect(g, r[0] + r[2] / 2 - 54 * s, r[1] + 262 * s, 108 * s, 32 * s, 10 * s,
-                    sel ? accents[i] : new Color(45, 60, 85));
-            RenderUtils.centerText(g, sel ? "PLAY  (A)" : "SELECT", r[0] + r[2] / 2, (int) (r[1] + 284 * s),
-                    RenderUtils.font((int) (14 * s), true), sel ? Color.BLACK : new Color(200, 215, 235));
-        }
+        // Single LinSports 3D card
+        Color accent = new Color(60, 220, 130);
+        int[] r = cardRect(0);
+        double pulse = 0.5 + 0.5 * Math.sin(t * 4);
+        RenderUtils.roundRectBorder(g, r[0], r[1], r[2], r[3], 20 * s,
+                new Color(15, 24, 42, 225),
+                new Color(60, 220, 130, (int) (150 + pulse * 105)), (float) (3.5 * s));
+        drawCardArt(g, 0, r[0] + r[2] / 2.0, r[1] + 100 * s, accent, s);
+        RenderUtils.centerText(g, games.get(0).title(), r[0] + r[2] / 2, (int) (r[1] + 210 * s),
+                RenderUtils.font((int) (34 * s), true), Color.WHITE);
+        RenderUtils.centerText(g, "3D TENNIS  •  3D BOWLING  •  3D BOXING", r[0] + r[2] / 2, (int) (r[1] + 242 * s),
+                RenderUtils.font((int) (15 * s), false), new Color(180, 220, 200));
+        RenderUtils.roundRect(g, r[0] + r[2] / 2 - 74 * s, r[1] + 262 * s, 148 * s, 34 * s, 10 * s, accent);
+        RenderUtils.centerText(g, "PLAY  (A / ENTER)", r[0] + r[2] / 2, (int) (r[1] + 285 * s),
+                RenderUtils.font((int) (15 * s), true), Color.BLACK);
 
         // Pairing panel
-        double pw = 330 * s, ph = 210 * s;
+        double pw = 330 * s, ph = 216 * s;
         double px = w - pw - 26 * s, py = h * 0.30;
         RenderUtils.roundRectBorder(g, px, py, pw, ph, 18 * s, new Color(10, 18, 34, 230),
                 new Color(60, 200, 255, 180), 2f);
         g.setFont(RenderUtils.font((int) (15 * s), true));
         g.setColor(new Color(100, 220, 255));
-        g.drawString("PAIR PHONE CONTROLLER", (int) (px + 18 * s), (int) (py + 30 * s));
+        g.drawString("PAIR VERTICAL WII REMOTE", (int) (px + 18 * s), (int) (py + 30 * s));
         g.setFont(RenderUtils.font((int) (46 * s), true));
         g.setColor(Color.WHITE);
         g.drawString(server.getPin(), (int) (px + 20 * s), (int) (py + 92 * s));
         g.setFont(RenderUtils.font((int) (13 * s), false));
         g.setColor(new Color(165, 195, 225));
         g.drawString("1. Same Wi-Fi / LAN as this PC", (int) (px + 18 * s), (int) (py + 122 * s));
-        g.drawString("2. Open LinConsole Remote on phone", (int) (px + 18 * s), (int) (py + 142 * s));
+        g.drawString("2. Open LinConsole Remote (portrait)", (int) (px + 18 * s), (int) (py + 142 * s));
         g.drawString("3. Tap this console + enter PIN above", (int) (px + 18 * s), (int) (py + 162 * s));
         g.setColor(new Color(90, 230, 160));
-        g.drawString("UDP " + Protocol.UDP_PORT + "  •  TCP " + server.getTcpPort(), (int) (px + 18 * s), (int) (py + 190 * s));
+        String ips = server.getLanIps().toString().replace("[", "").replace("]", "");
+        g.drawString("IP: " + ips, (int) (px + 18 * s), (int) (py + 184 * s));
+        g.drawString("UDP " + Protocol.UDP_PORT + "  •  TCP " + server.getTcpPort(), (int) (px + 18 * s), (int) (py + 202 * s));
 
         // Controller slots
         double sy = py + ph + 14 * s;
@@ -448,7 +430,7 @@ public final class LinConsole {
         g.setFont(RenderUtils.font((int) (14 * s), false));
         g.drawString("STATUS: " + status + "   |   PIN: " + server.getPin(), (int) (24 * s), (int) (by + 22 * s));
         g.setColor(new Color(140, 165, 195));
-        String hint = "← → SELECT   ENTER/A PLAY   F11 FULLSCREEN   M MUTE   R NEW PIN   CTRL+Q EXIT";
+        String hint = "ENTER/A PLAY   1 TENNIS  2 BOWLING  3 BOXING   F11 FULLSCREEN   M MUTE   R NEW PIN   CTRL+Q EXIT";
         g.drawString(hint, (int) (24 * s), (int) (by + 42 * s));
         String logLine = logs.isEmpty() ? "" : logs.get(logs.size() - 1);
         g.setColor(new Color(100, 190, 160));
@@ -457,46 +439,37 @@ public final class LinConsole {
     }
 
     private void drawCardArt(Graphics2D g, int idx, double cx, double cy, Color accent, double s) {
-            Graphics2D g2 = (Graphics2D) g.create();
+        Graphics2D g2 = (Graphics2D) g.create();
         g2.translate(cx, cy);
-        if (idx == 0) {
-            Color[] fc = {new Color(38, 184, 78), new Color(255, 148, 28), new Color(226, 45, 58), new Color(124, 196, 52)};
-            double[] xs = {-58, -18, 24, 62}, ys = {12, -18, 10, -22};
-            for (int i = 0; i < 4; i++) {
-                g2.setColor(fc[i]);
-                g2.fillOval((int) (xs[i] * s - 24 * s), (int) (ys[i] * s - 24 * s), (int) (48 * s), (int) (48 * s));
-                g2.setColor(new Color(50, 110, 40));
-                g2.fillRect((int) (xs[i] * s - 2 * s), (int) (ys[i] * s - 30 * s), (int) (4 * s), (int) (8 * s));
-            }
-            g2.setStroke(new java.awt.BasicStroke((float) (5 * s)));
-            g2.setColor(Color.WHITE);
-            g2.drawLine((int) (-92 * s), (int) (44 * s), (int) (92 * s), (int) (-48 * s));
-        } else if (idx == 1) {
-            g2.setColor(new Color(40, 130, 200));
-            g2.fillOval((int) (-90 * s), (int) (-40 * s), (int) (180 * s), (int) (100 * s));
-            g2.setColor(Color.WHITE);
-            g2.setStroke(new java.awt.BasicStroke((float) (3 * s)));
-            g2.drawOval((int) (-90 * s), (int) (-40 * s), (int) (180 * s), (int) (100 * s));
-            g2.drawLine(0, (int) (-40 * s), 0, (int) (60 * s));
-            g2.setColor(new Color(230, 245, 40));
-            g2.fillOval((int) (20 * s), (int) (-62 * s), (int) (30 * s), (int) (30 * s));
-            g2.setColor(Color.WHITE);
-            g2.fillRoundRect((int) (-74 * s), (int) (-4 * s), (int) (16 * s), (int) (44 * s), (int) (6 * s), (int) (6 * s));
-            g2.setColor(new Color(225, 45, 55));
-            g2.fillRect((int) (-74 * s), (int) (8 * s), (int) (16 * s), (int) (5 * s));
-        } else {
-            g2.setColor(new Color(60, 65, 75));
-            g2.fillPolygon(new int[]{(int) (-115 * s), (int) (115 * s), (int) (45 * s), (int) (-45 * s)},
-                    new int[]{(int) (-50 * s), (int) (-50 * s), (int) (60 * s), (int) (60 * s)}, 4);
-            g2.setColor(Color.WHITE);
-            g2.fillRect((int) (-2 * s), (int) (-48 * s), (int) (4 * s), (int) (100 * s));
-            g2.setColor(new Color(235, 45, 60));
-            g2.fillRoundRect((int) (-30 * s), (int) (6 * s), (int) (60 * s), (int) (28 * s), (int) (8 * s), (int) (8 * s));
-            g2.setColor(new Color(245, 210, 175));
-            g2.fillOval((int) (-12 * s), (int) (-24 * s), (int) (24 * s), (int) (24 * s));
-            g2.setColor(new Color(255, 195, 45));
-            g2.fillOval((int) (-40 * s), (int) (-40 * s), (int) (80 * s), (int) (14 * s));
+        // Perspective 3D arena floor + three sports icons
+        g2.setColor(new Color(25, 60, 85, 160));
+        g2.fillPolygon(new int[]{(int) (-210 * s), (int) (210 * s), (int) (160 * s), (int) (-160 * s)},
+                new int[]{(int) (-20 * s), (int) (-20 * s), (int) (80 * s), (int) (80 * s)}, 4);
+        g2.setColor(new Color(70, 210, 255, 90));
+        for (int i = -4; i <= 4; i++) g2.drawLine((int) (i * 42 * s), (int) (-20 * s), (int) (i * 52 * s), (int) (80 * s));
+        for (int i = 0; i < 4; i++) {
+            int yy = (int) (-20 * s + i * i * 6 * s);
+            g2.drawLine((int) (-210 * s), yy, (int) (210 * s), yy);
         }
+        // Tennis ball
+        g2.setColor(new Color(220, 245, 55));
+        g2.fillOval((int) (-128 * s), (int) (-64 * s), (int) (54 * s), (int) (54 * s));
+        g2.setColor(Color.WHITE);
+        g2.setStroke(new java.awt.BasicStroke((float) (2.5 * s)));
+        g2.drawArc((int) (-134 * s), (int) (-60 * s), (int) (66 * s), (int) (46 * s), 20, 140);
+        // Bowling ball
+        g2.setColor(new Color(38, 70, 210));
+        g2.fillOval((int) (-27 * s), (int) (-68 * s), (int) (56 * s), (int) (56 * s));
+        g2.setColor(new Color(18, 30, 90));
+        g2.fillOval((int) (-10 * s), (int) (-54 * s), (int) (6 * s), (int) (6 * s));
+        g2.fillOval((int) (2 * s), (int) (-50 * s), (int) (6 * s), (int) (6 * s));
+        g2.fillOval((int) (-4 * s), (int) (-40 * s), (int) (6 * s), (int) (6 * s));
+        // Boxing glove
+        g2.setColor(new Color(230, 45, 60));
+        g2.fillRoundRect((int) (72 * s), (int) (-62 * s), (int) (60 * s), (int) (48 * s), (int) (18 * s), (int) (18 * s));
+        g2.fillRoundRect((int) (82 * s), (int) (-24 * s), (int) (44 * s), (int) (24 * s), (int) (8 * s), (int) (8 * s));
+        g2.setColor(new Color(255, 235, 180));
+        g2.fillRoundRect((int) (88 * s), (int) (-2 * s), (int) (32 * s), (int) (16 * s), (int) (6 * s), (int) (6 * s));
         g2.dispose();
     }
 
@@ -509,9 +482,13 @@ public final class LinConsole {
     private static String detectLanIp() {
         try {
             for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (ni.isLoopback() || !ni.isUp()) continue;
+                if (ni.isLoopback() || !ni.isUp() || ni.isVirtual()) continue;
+                String n = ni.getName().toLowerCase();
+                if (n.startsWith("docker") || n.startsWith("veth") || n.startsWith("virbr")
+                        || n.startsWith("tun") || n.startsWith("tap") || n.startsWith("ppp")) continue;
                 for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (a instanceof Inet4Address && !a.isLoopbackAddress() && !a.isLinkLocalAddress()) {
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()
+                            && !a.isLinkLocalAddress() && Protocol.isPrivateLan(a.getHostAddress())) {
                         return a.getHostAddress();
                     }
                 }

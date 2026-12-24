@@ -26,9 +26,10 @@ public final class Protocol {
     public static final long BTN_HOME = 1L << 8;
 
     // Client -> console
+    public static final String C_DISCOVER = "DISCOVER"; // UDP probe from phone -> immediate unicast BEACON
     public static final String C_PAIR = "PAIR";       // PAIR|deviceId|nickname|pin
     public static final String C_JOIN = "JOIN";       // JOIN|deviceId|token
-    public static final String C_STATE = "STATE";    // STATE|tiltX|tiltY|yaw|ax|ay|az|gx|gy|gz|stickX|stickY|buttons
+    public static final String C_STATE = "STATE";    // STATE|tiltX|tiltY|yaw|ax|ay|az|gx|gy|gz|stickX|stickY|buttons|pointerX|pointerY|roll|pitch
     public static final String C_MOTION = "MOTION";   // MOTION|type|power|x|y
     public static final String C_SLICE = "SLICE";     // SLICE|x1|y1|x2|y2 (normalized 0..1)
     public static final String C_TAP = "TAP";         // TAP|x|y|button
@@ -106,17 +107,22 @@ public final class Protocol {
         try { return Long.parseLong(a[i]); } catch (Exception e) { return fallback; }
     }
 
+    /** Accept private IPv4 LAN ranges (and IPv4-mapped IPv6), including loopback for local tests. */
     public static boolean isPrivateLan(String ip) {
         if (ip == null) return false;
-        return ip.startsWith("10.") || ip.startsWith("192.168.") ||
-                ip.startsWith("172.16.") || ip.startsWith("172.17.") ||
-                ip.startsWith("172.18.") || ip.startsWith("172.19.") ||
-                ip.startsWith("172.20.") || ip.startsWith("172.21.") ||
-                ip.startsWith("172.22.") || ip.startsWith("172.23.") ||
-                ip.startsWith("172.24.") || ip.startsWith("172.25.") ||
-                ip.startsWith("172.26.") || ip.startsWith("172.27.") ||
-                ip.startsWith("172.28.") || ip.startsWith("172.29.") ||
-                ip.startsWith("172.30.") || ip.startsWith("172.31.") ||
-                ip.startsWith("169.254.") || ip.startsWith("127.");
+        String v = ip.trim();
+        if (v.startsWith("::ffff:")) v = v.substring(7);
+        String[] p = v.split("\\.", -1);
+        if (p.length != 4) return false;
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) {
+            try { o[i] = Integer.parseInt(p[i]); } catch (Exception e) { return false; }
+            if (o[i] < 0 || o[i] > 255) return false;
+        }
+        if (o[0] == 10 || o[0] == 127) return true;
+        if (o[0] == 192 && o[1] == 168) return true;
+        if (o[0] == 172 && o[1] >= 16 && o[1] <= 31) return true;
+        if (o[0] == 169 && o[1] == 254) return true; // link-local / phone hotspot fallback
+        return false;
     }
 }

@@ -13,7 +13,6 @@ import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -24,10 +23,11 @@ import android.widget.Toast;
 
 import java.util.List;
 
+/** Portrait vertical Wii Remote for 3D LinSports with live 3D motion / IR pointer tracking. */
 public final class MainActivity extends Activity implements SensorEventListener {
     private ControllerClient client;
     private RemoteView remote;
-    private TextView statusText, hudText, gameText, ipText;
+    private TextView statusText, hudText, ipText;
     private EditText pinEdit, ipEdit;
     private Button connectBtn, motionBtn, vibBtn;
     private LinearLayout consoleList;
@@ -37,12 +37,13 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private final Handler handler = new Handler();
 
     private boolean motionEnabled = true, vibEnabled = true;
-    private String gameId = "home", currentSport = "";
-    private double tiltX, tiltY, yaw, gx, gy, gz;
-    private double[] grav = {0, 9.81, 0};
-    private double[] prevAccel = {0, 9.81, 0};
-    private long lastShake = 0;
-    private float[] rotVector;
+    private int currentSport = 1;
+    private double tiltX, tiltY, yaw, pitch, roll, pointerX, pointerY;
+    private double gx, gy, gz;
+    private double[] grav = {0, 9.81, 0}, prevAcc = {0, 9.81, 0};
+    private boolean calibrated;
+    private double yaw0, pitch0;
+    private long lastGesture = 0;
 
     private static final String PREFS = "linconsole_remote";
     private static final String DEVICE_KEY = "device_id";
@@ -58,7 +59,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String deviceId = prefs.getString(DEVICE_KEY, "");
         if (deviceId.isEmpty()) {
-            deviceId = "LC-PHONE-" + Long.toHexString(System.currentTimeMillis() & 0xffffff).toUpperCase();
+            deviceId = "LC-WII-" + Long.toHexString(System.currentTimeMillis() & 0xffffff).toUpperCase();
             prefs.edit().putString(DEVICE_KEY, deviceId).apply();
         }
 
@@ -70,65 +71,52 @@ public final class MainActivity extends Activity implements SensorEventListener 
         // Header
         LinearLayout header = row();
         header.setBackgroundColor(Color.rgb(14, 22, 40));
-        header.setPadding(18, 14, 18, 12);
+        header.setPadding(14, 10, 14, 8);
         TextView title = new TextView(this);
-        title.setText("LinConsole Remote");
+        title.setText("LinConsole Wii Remote");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(21);
+        title.setTextSize(18);
         title.setTypeface(null, Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        gameText = new TextView(this);
-        gameText.setText("HOME");
-        gameText.setTextColor(Color.rgb(80, 220, 255));
-        gameText.setTextSize(13);
-        gameText.setTypeface(null, Typeface.BOLD);
-        header.addView(gameText);
+        TextView tag = new TextView(this);
+        tag.setText("LINSPORTS 3D");
+        tag.setTextColor(Color.rgb(90, 235, 175));
+        tag.setTextSize(12);
+        tag.setTypeface(null, Typeface.BOLD);
+        header.addView(tag);
         root.addView(header);
 
         statusText = new TextView(this);
         statusText.setBackgroundColor(Color.rgb(18, 30, 52));
         statusText.setTextColor(Color.rgb(140, 230, 255));
-        statusText.setTextSize(14);
-        statusText.setPadding(18, 10, 18, 10);
+        statusText.setTextSize(13);
+        statusText.setPadding(14, 8, 14, 8);
         root.addView(statusText);
 
         ipText = new TextView(this);
         ipText.setTextColor(Color.rgb(120, 150, 185));
-        ipText.setTextSize(12);
-        ipText.setPadding(18, 4, 18, 4);
+        ipText.setTextSize(11);
+        ipText.setPadding(14, 3, 14, 3);
         root.addView(ipText);
 
-        // Discovered consoles
         consoleList = new LinearLayout(this);
         consoleList.setOrientation(LinearLayout.VERTICAL);
-        consoleList.setPadding(14, 4, 14, 4);
+        consoleList.setPadding(10, 2, 10, 2);
         root.addView(consoleList);
 
-        // Connection bar: PIN + manual IP + Connect
+        // Connection bar (PIN + Connect, then manual IP)
         LinearLayout conn = row();
-        conn.setPadding(14, 6, 14, 8);
+        conn.setPadding(12, 4, 12, 4);
         pinEdit = new EditText(this);
-        pinEdit.setHint("6-digit PIN");
+        pinEdit.setHint("6-digit PIN from PC");
         pinEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         pinEdit.setText(prefs.getString(PIN_KEY, ""));
         pinEdit.setTextColor(Color.WHITE);
         pinEdit.setHintTextColor(Color.rgb(110, 130, 160));
         pinEdit.setBackgroundColor(Color.rgb(24, 36, 58));
-        pinEdit.setPadding(12, 10, 12, 10);
+        pinEdit.setPadding(10, 8, 10, 8);
+        pinEdit.setTextSize(14);
         conn.addView(pinEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ipEdit = new EditText(this);
-        ipEdit.setHint("PC IP (optional)");
-        ipEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        ipEdit.setText(prefs.getString(IP_KEY, ""));
-        ipEdit.setTextColor(Color.WHITE);
-        ipEdit.setHintTextColor(Color.rgb(110, 130, 160));
-        ipEdit.setBackgroundColor(Color.rgb(24, 36, 58));
-        ipEdit.setPadding(12, 10, 12, 10);
-        LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
-        ipLp.leftMargin = 8;
-        conn.addView(ipEdit, ipLp);
-
         connectBtn = btn("CONNECT", Color.rgb(45, 195, 135));
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -136,25 +124,31 @@ public final class MainActivity extends Activity implements SensorEventListener 
         conn.addView(connectBtn, cLp);
         root.addView(conn);
 
-        // Game launch buttons
-        LinearLayout games = row();
-        games.setPadding(14, 0, 14, 8);
-        games.addView(btn("FRUIT SLICE", Color.rgb(220, 65, 105)), rowParam());
-        games.addView(btn("LINSPORTS", Color.rgb(40, 175, 105)), rowParam());
-        games.addView(btn("TURBO KART", Color.rgb(215, 160, 30)), rowParam());
-        root.addView(games);
+        LinearLayout ipRow = row();
+        ipRow.setPadding(12, 0, 12, 4);
+        ipEdit = new EditText(this);
+        ipEdit.setHint("PC IP (optional if discovered)");
+        ipEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        ipEdit.setText(prefs.getString(IP_KEY, ""));
+        ipEdit.setTextColor(Color.WHITE);
+        ipEdit.setHintTextColor(Color.rgb(110, 130, 160));
+        ipEdit.setBackgroundColor(Color.rgb(24, 36, 58));
+        ipEdit.setPadding(10, 7, 10, 7);
+        ipEdit.setTextSize(13);
+        ipRow.addView(ipEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(ipRow);
 
-        // HUD line from console
+        // HUD from console
         hudText = new TextView(this);
         hudText.setBackgroundColor(Color.rgb(12, 20, 36));
         hudText.setTextColor(Color.rgb(255, 225, 120));
-        hudText.setTextSize(13);
+        hudText.setTextSize(12);
         hudText.setGravity(Gravity.CENTER);
-        hudText.setPadding(10, 8, 10, 8);
+        hudText.setPadding(8, 6, 8, 6);
         hudText.setText("Pair with the 6-digit PIN shown on your Linux desktop");
         root.addView(hudText);
 
-        // Remote canvas
+        // Vertical Wii Remote canvas
         remote = new RemoteView(this);
         remote.setConnection(false, -1);
         remote.setListener(new RemoteView.Listener() {
@@ -175,14 +169,19 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 if (client != null) client.sendMotion(type, power, x, y);
                 buzz(25);
             }
+            @Override public void onSport(int sport) {
+                currentSport = sport;
+                remote.setSport(sport);
+                if (client != null && client.isConnected()) client.sendEvent(String.valueOf(sport), "");
+                buzz(18);
+            }
         });
-        root.addView(remote, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                0, 1f));
+        root.addView(remote, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Bottom toggles
         LinearLayout bottom = row();
         bottom.setBackgroundColor(Color.rgb(14, 22, 40));
-        bottom.setPadding(14, 8, 14, 10);
+        bottom.setPadding(10, 6, 10, 8);
         motionBtn = btn("MOTION: ON", Color.rgb(60, 175, 235));
         vibBtn = btn("VIBRATE: ON", Color.rgb(175, 110, 235));
         Button discBtn = btn("DISCONNECT", Color.rgb(220, 75, 95));
@@ -191,23 +190,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         bottom.addView(discBtn, rowParam());
         root.addView(bottom);
 
-        games.getChildAt(0).setOnClickListener(v -> launchGame("fruit"));
-        games.getChildAt(1).setOnClickListener(v -> launchGame("sports"));
-        games.getChildAt(2).setOnClickListener(v -> launchGame("kart"));
-        connectBtn.setOnClickListener(v -> {
-            String ip = ipEdit.getText().toString().trim();
-            String pin = pinEdit.getText().toString().trim();
-            if (ip.isEmpty()) {
-                Toast.makeText(this, "Tap a discovered console or enter the PC IP", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (pin.length() != 6) {
-                Toast.makeText(this, "Enter the 6-digit PIN from the PC screen", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            prefs.edit().putString(PIN_KEY, pin).putString(IP_KEY, ip).apply();
-            client.connect(ip, Protocol.TCP_PORT, pin, "Phone Remote");
-        });
+        connectBtn.setOnClickListener(v -> attemptConnect());
         motionBtn.setOnClickListener(v -> {
             motionEnabled = !motionEnabled;
             motionBtn.setText("MOTION: " + (motionEnabled ? "ON" : "OFF"));
@@ -218,20 +201,24 @@ public final class MainActivity extends Activity implements SensorEventListener 
         });
         discBtn.setOnClickListener(v -> {
             if (client != null) {
-                client.stop();
-                client.startDiscovery();
-                Toast.makeText(this, "Disconnected", Toast.LENGTH_SHORT).show();
+                client.disconnect();
+                Toast.makeText(this, "Disconnected - tap CONNECT to pair again", Toast.LENGTH_SHORT).show();
             }
         });
 
-        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-        vibrator = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        // Multicast lock MUST be acquired before discovery starts
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) { multicastLock = wm.createMulticastLock("LinConsoleDiscovery"); multicastLock.setReferenceCounted(false); }
+            if (wm != null) {
+                multicastLock = wm.createMulticastLock("LinConsoleWiiDiscovery");
+                multicastLock.setReferenceCounted(false);
+                try { multicastLock.acquire(); } catch (Exception ignored) {}
+            }
         } catch (Exception ignored) {}
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        vibrator = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
 
-        client = new ControllerClient(deviceId, "Phone Remote", new ControllerClient.Listener() {
+        client = new ControllerClient(deviceId, "Wii Remote", new ControllerClient.Listener() {
             @Override public void onDiscovery(List<ControllerClient.ConsoleInfo> list) { renderConsoles(list); }
             @Override public void onStatus(String s, boolean connected) {
                 statusText.setText(s + (connected ? "" : "   •   Local Wi-Fi only"));
@@ -241,71 +228,67 @@ public final class MainActivity extends Activity implements SensorEventListener 
             }
             @Override public void onMessage(String type, String[] a) {
                 if (Protocol.S_HUD.equals(type) && a.length >= 2) {
-                    if ("TENNIS".equals(a[1]) || "BOWLING".equals(a[1]) || "BOXING".equals(a[1])) {
-                        currentSport = a[1].toLowerCase();
-                        remote.setSport(currentSport);
-                    }
+                    String first = a[1].toUpperCase();
+                    if (first.startsWith("TENNIS")) { currentSport = 1; remote.setSport(1); }
+                    else if (first.startsWith("BOWLING")) { currentSport = 2; remote.setSport(2); }
+                    else if (first.startsWith("BOXING")) { currentSport = 3; remote.setSport(3); }
                     StringBuilder sb = new StringBuilder();
                     for (int i = 1; i < a.length; i++) {
-                        if (!a[i].isEmpty()) { if (sb.length() > 0) sb.append("   •   "); sb.append(a[i]); }
+                        if (!a[i].isEmpty()) { if (sb.length() > 0) sb.append("  •  "); sb.append(a[i]); }
                     }
                     hudText.setText(sb.toString());
                 } else if (Protocol.S_LAUNCH.equals(type) && a.length >= 2) {
-                    setGame(a[1], a.length > 2 ? a[2] : "");
+                    remote.setGame(a[1], "3D LinSports • point, tilt & swing");
                 } else if (Protocol.S_BUZZ.equals(type) && a.length > 1) {
                     buzz(Protocol.i(a, 1, 80));
                 } else if (Protocol.S_PAIR_FAIL.equals(type)) {
-                    Toast.makeText(MainActivity.this, "Wrong PIN or console full", Toast.LENGTH_SHORT).show();
+                    String reason = a.length > 1 ? a[1] : "unknown";
+                    Toast.makeText(MainActivity.this, "Pair failed: " + reason, Toast.LENGTH_SHORT).show();
                 } else if (Protocol.S_KICK.equals(type)) {
                     Toast.makeText(MainActivity.this, "Disconnected by console", Toast.LENGTH_SHORT).show();
-                    setGame("home", "");
                 }
             }
         });
+        String savedIp = prefs.getString(IP_KEY, "");
+        if (!savedIp.isEmpty()) client.addProbeTarget(savedIp);
+        client.setMulticastLock(multicastLock);
         client.startDiscovery();
-        ipText.setText("Phone IP: " + NetUtil.getLocalIp(this) + "   •   UDP " + Protocol.UDP_PORT + " / TCP " + Protocol.TCP_PORT);
+        ipText.setText("Phone IP: " + NetUtil.getLocalIp(this) + "  •  UDP " + Protocol.UDP_PORT + " / TCP " + Protocol.TCP_PORT);
         handler.post(stateLoop);
     }
 
-    private void launchGame(String id) {
-        if (client == null) return;
-        if (!client.isConnected()) {
-            Toast.makeText(this, "Connect to your PC console first", Toast.LENGTH_SHORT).show();
+    private void attemptConnect() {
+        String ip = ipEdit.getText().toString().trim();
+        String pin = pinEdit.getText().toString().trim();
+        if (ip.isEmpty()) {
+            Toast.makeText(this, "Tap a discovered console or enter the PC IP", Toast.LENGTH_SHORT).show();
             return;
         }
-        client.sendEvent("LAUNCH", id);
-        setGame(id, "");
-    }
-
-    private void setGame(String id, String title) {
-        this.gameId = id;
-        gameText.setText(title.isEmpty() ? id.toUpperCase() : title.toUpperCase());
-        String hint = "Swipe to slice / swing";
-        if ("fruit".equals(id)) hint = "Swipe fast to slice fruits • avoid bombs";
-        else if ("sports".equals(id)) hint = "Tilt to aim • Swipe / SWING to hit, throw or punch";
-        else if ("kart".equals(id)) hint = "Tilt to steer • A = item • Shake = drift boost";
-        else hint = "Pick a game on your TV / PC screen";
-        remote.setGame(id, hint);
+        if (pin.length() != 6) {
+            Toast.makeText(this, "Enter the 6-digit PIN from the PC screen", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PIN_KEY, pin).putString(IP_KEY, ip).apply();
+        client.connect(ip, Protocol.TCP_PORT, pin, "Wii Remote");
     }
 
     private void renderConsoles(List<ControllerClient.ConsoleInfo> list) {
         consoleList.removeAllViews();
         for (final ControllerClient.ConsoleInfo info : list) {
             Button b = new Button(this);
-            b.setText(info.name + "  •  " + info.ip + "  (P" + info.slotsUsed + "/4 connected)");
+            b.setText(info.name + "  •  " + info.ip + "  (P" + info.slotsUsed + "/4)");
             b.setTextColor(Color.WHITE);
             b.setBackgroundColor(Color.rgb(28, 55, 82));
             b.setAllCaps(false);
-            b.setTextSize(13);
+            b.setTextSize(12);
             b.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            b.setPadding(14, 8, 14, 8);
+            b.setPadding(10, 5, 10, 5);
             b.setOnClickListener(v -> {
                 ipEdit.setText(info.ip);
                 if (info.pin != null && info.pin.length() == 6) pinEdit.setText(info.pin);
-                SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-                prefs.edit().putString(PIN_KEY, pinEdit.getText().toString())
-                        .putString(IP_KEY, info.ip).apply();
-                client.connect(info.ip, info.tcpPort, pinEdit.getText().toString().trim(), "Phone Remote");
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(PIN_KEY, pinEdit.getText().toString()).putString(IP_KEY, info.ip).apply();
+                client.connect(info.ip, info.tcpPort, pinEdit.getText().toString().trim(), "Wii Remote");
             });
             consoleList.addView(b);
         }
@@ -313,10 +296,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private final Runnable stateLoop = new Runnable() {
         @Override public void run() {
-            if (client != null && client.isConnected()) {
-                sendStateNow();
-            }
-            remote.setTilt(tiltX, tiltY);
+            if (client != null && client.isConnected()) sendStateNow();
+            remote.setOrientation(roll, pitch, yaw, pointerX, pointerY);
             handler.postDelayed(this, 33);
         }
     };
@@ -325,26 +306,30 @@ public final class MainActivity extends Activity implements SensorEventListener 
         if (client == null) return;
         client.sendState(tiltX, tiltY, yaw,
                 grav[0], grav[1], grav[2], gx, gy, gz, 0, 0,
-                remote.getHeldButtons());
+                remote.getHeldButtons(), pointerX, pointerY, roll, pitch);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        try { if (multicastLock != null) multicastLock.acquire(); } catch (Exception ignored) {}
+        try { if (multicastLock != null && !multicastLock.isHeld()) multicastLock.acquire(); } catch (Exception ignored) {}
         if (sensorManager != null) {
-            Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if (acc != null) sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
-            Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-            if (gyro != null) sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
-            Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
-            if (rot != null) sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME);
+            register(Sensor.TYPE_ROTATION_VECTOR);
+            register(Sensor.TYPE_GAME_ROTATION_VECTOR);
+            register(Sensor.TYPE_ACCELEROMETER);
+            register(Sensor.TYPE_LINEAR_ACCELERATION);
+            register(Sensor.TYPE_GYROSCOPE);
         }
         if (client != null && !client.isConnected() && !client.getToken().isEmpty()) client.reconnect();
     }
 
+    private void register(int type) {
+        Sensor s = sensorManager.getDefaultSensor(type);
+        if (s != null) sensorManager.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME);
+    }
+
     @Override protected void onPause() {
         if (sensorManager != null) sensorManager.unregisterListener(this);
-        try { if (multicastLock != null) multicastLock.release(); } catch (Exception ignored) {}
+        try { if (multicastLock != null && multicastLock.isHeld()) multicastLock.release(); } catch (Exception ignored) {}
         super.onPause();
     }
 
@@ -364,38 +349,56 @@ public final class MainActivity extends Activity implements SensorEventListener 
         if (!motionEnabled || e == null || e.values == null || e.values.length < 3) return;
         int type = e.sensor.getType();
         if (type == Sensor.TYPE_ACCELEROMETER) {
-            double ax = e.values[0], ay = e.values[1], az = e.values[2];
             for (int i = 0; i < 3; i++) grav[i] = grav[i] * 0.85 + e.values[i] * 0.15;
-            tiltX = Math.max(-1, Math.min(1, grav[0] / 9.81));
-            tiltY = Math.max(-1, Math.min(1, grav[1] / 9.81));
-            double jerk = Math.hypot(ax - prevAccel[0], Math.hypot(ay - prevAccel[1], az - prevAccel[2]));
-            prevAccel[0] = ax; prevAccel[1] = ay; prevAccel[2] = az;
-            long now = System.currentTimeMillis();
-            if (jerk > 11.5 && now - lastShake > 260 && client != null && client.isConnected()) {
-                lastShake = now;
-                double power = Math.min(1.5, jerk / 20.0);
-                String motion = "SWING";
-                if ("sports".equals(gameId)) {
-                    if ("bowling".equals(currentSport)) motion = "THROW";
-                    else if ("boxing".equals(currentSport)) motion = tiltX < 0 ? "PUNCH_L" : "PUNCH_R";
-                } else if ("kart".equals(gameId)) motion = "SHAKE";
-                else if ("fruit".equals(gameId)) motion = "SWING";
-                if (!"home".equals(gameId)) {
-                    client.sendMotion(motion, power, tiltX, tiltY);
-                    buzz(30);
-                }
-            }
+            double jerk = Math.hypot(e.values[0] - prevAcc[0],
+                    Math.hypot(e.values[1] - prevAcc[1], e.values[2] - prevAcc[2]));
+            prevAcc[0] = e.values[0]; prevAcc[1] = e.values[1]; prevAcc[2] = e.values[2];
+            tiltX = clamp(grav[0] / 7.0, -1, 1);
+            tiltY = clamp(grav[1] / 9.81, -1, 1);
+            maybeGesture(jerk / 20.0, e.values[0], e.values[2]);
+        } else if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
+            double mag = Math.hypot(e.values[0], Math.hypot(e.values[1], e.values[2]));
+            maybeGesture(mag / 12.0, e.values[0], e.values[2]);
         } else if (type == Sensor.TYPE_GYROSCOPE) {
             gx = e.values[0]; gy = e.values[1]; gz = e.values[2];
-        } else if (type == Sensor.TYPE_ROTATION_VECTOR) {
-            rotVector = e.values;
+            double spin = Math.hypot(gx, Math.hypot(gy, gz));
+            if (spin > 3.2) maybeGesture(spin / 7.0, gx, gz);
+        } else if (type == Sensor.TYPE_ROTATION_VECTOR || type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
             float[] m = new float[9];
             SensorManager.getRotationMatrixFromVector(m, e.values);
             float[] o = new float[3];
             SensorManager.getOrientation(m, o);
-            yaw = o[0];
+            yaw = o[0]; pitch = o[1]; roll = o[2];
+            if (!calibrated) { calibrated = true; yaw0 = yaw; pitch0 = pitch; }
+            // Virtual Wii IR pointer from aiming the vertical remote at the TV
+            pointerX = clamp((shortestAngle(yaw - yaw0)) / 0.85, -1, 1);
+            pointerY = clamp((pitch0 - pitch) / 0.75, -1, 1);
+            // Roll around the vertical remote's long axis drives horizontal aim/steer
+            tiltX = clamp(Math.sin(roll) * 1.25 + grav[0] / 14.0, -1, 1);
         }
     }
+
+    private static double shortestAngle(double a) {
+        while (a > Math.PI) a -= 2 * Math.PI;
+        while (a < -Math.PI) a += 2 * Math.PI;
+        return a;
+    }
+
+    private void maybeGesture(double power, double dirX, double dirZ) {
+        if (power < 0.58 || client == null || !client.isConnected()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastGesture < 260) return;
+        lastGesture = now;
+        double p = Math.min(1.5, power);
+        String motion;
+        if (currentSport == 2) motion = dirZ < -1.5 || p > 0.85 ? "THROW" : "SWING";
+        else if (currentSport == 3) motion = dirX < 0 ? "PUNCH_L" : "PUNCH_R";
+        else motion = "SWING";
+        client.sendMotion(motion, p, clamp(dirX / 8.0, -1, 1), clamp(-dirZ / 8.0, -1, 1));
+        buzz(30);
+    }
+
+    private static double clamp(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
     private void buzz(int ms) {
         if (!vibEnabled || vibrator == null) return;
@@ -418,7 +421,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private LinearLayout.LayoutParams rowParam() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        p.leftMargin = 5; p.rightMargin = 5;
+        p.leftMargin = 4; p.rightMargin = 4;
         return p;
     }
 
@@ -428,8 +431,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(color);
         b.setAllCaps(false);
-        b.setTextSize(13);
-        b.setPadding(8, 6, 8, 6);
+        b.setTextSize(12);
+        b.setPadding(5, 5, 5, 5);
         return b;
     }
 }

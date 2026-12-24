@@ -42,7 +42,8 @@ public final class ConsoleContext implements GameContext {
                 continue;
             }
             ci.updateState(c.tiltX, c.tiltY, c.yaw, c.ax, c.ay, c.az,
-                    c.gx, c.gy, c.gz, c.stickX, c.stickY, c.buttons);
+                    c.gx, c.gy, c.gz, c.stickX, c.stickY, c.buttons,
+                    c.pointerX, c.pointerY, c.roll, c.pitch);
             ControllerState.SliceEvent sl;
             while ((sl = c.pollSlice()) != null) ci.addSlice(sl.x1, sl.y1, sl.x2, sl.y2);
             ControllerState.MotionEvent m;

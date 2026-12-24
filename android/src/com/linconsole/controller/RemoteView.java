@@ -3,8 +3,10 @@ package com.linconsole.controller;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,38 +16,52 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Interactive Wii-style remote: swipe/slice pad + D-pad + A/B/+/-/HOME + tilt level. */
+/**
+ * Vertical Wii Remote for 3D LinSports: motion-tracking wireframe + IR pointer,
+ * circular D-pad, A/B, +/-/HOME and live swing arc.
+ */
 public final class RemoteView extends View {
     public interface Listener {
         void onButton(long bit, boolean down, String eventName);
         void onSlice(double x1, double y1, double x2, double y2);
         void onMotion(String type, double power, double x, double y);
+        void onSport(int sport); // 1 tennis, 2 bowling, 3 boxing
     }
 
-    private static final class BladePt { float x, y; long t; BladePt(float x, float y) { this.x = x; this.y = y; t = System.currentTimeMillis(); } }
-    private static final class Swipe { float sx, sy, lx, ly; long st; boolean inPad; }
+    private static final class SwingPt { float x, y; long t; SwingPt(float x, float y) { this.x = x; this.y = y; this.t = System.currentTimeMillis(); } }
+    private static final class Swipe { float sx, sy, lx, ly; long st; }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Map<Integer, Swipe> swipes = new HashMap<Integer, Swipe>();
     private final Map<Integer, Long> activeButtons = new HashMap<Integer, Long>();
-    private final List<BladePt> blade = new ArrayList<BladePt>();
+    private final List<SwingPt> trail = new ArrayList<SwingPt>();
     private final List<Long> heldBits = new ArrayList<Long>();
 
     private Listener listener;
-    private String gameId = "home";
-    private String hint = "Swipe to slice / swing";
-    private double tiltX, tiltY;
+    private String hint = "Tilt / swing phone to play";
+    private double tiltX, tiltY, yaw, roll, pitch, pointerX, pointerY;
     private boolean connected;
-    private int slot = -1;
+    private int slot = -1, sport = 1;
     private long lastMotion = 0;
+
+    // Layout (recomputed on draw and touch)
+    private float bw, bh, bl, bt, cx, dcy, dr, ay, by, ar, br, hy, py, ny, sy, sr;
+    private RectF tennisRect = new RectF(), bowlingRect = new RectF(), boxingRect = new RectF();
+    private RectF motionRect = new RectF();
 
     public RemoteView(Context c) { super(c); setFocusable(true); }
     public RemoteView(Context c, AttributeSet a) { super(c, a); setFocusable(true); }
 
     public void setListener(Listener l) { this.listener = l; }
-    public void setGame(String id, String hint) { this.gameId = id; this.hint = hint; invalidate(); }
+    public void setGame(String id, String hint) { this.hint = hint; invalidate(); }
+    public void setSport(int sport) { this.sport = sport; invalidate(); }
     public void setTilt(double x, double y) { this.tiltX = x; this.tiltY = y; invalidate(); }
+    public void setOrientation(double roll, double pitch, double yaw, double px, double py) {
+        this.roll = roll; this.pitch = pitch; this.yaw = yaw;
+        this.pointerX = px; this.pointerY = py;
+        invalidate();
+    }
     public void setConnection(boolean conn, int slot) { this.connected = conn; this.slot = slot; invalidate(); }
     public long getHeldButtons() {
         long m = 0;
@@ -53,153 +69,334 @@ public final class RemoteView extends View {
         return m;
     }
 
-    private float padBottom() { return getHeight() * 0.60f; }
+    private void layout() {
+        float w = getWidth(), h = getHeight();
+        float sportY = 58, sportH = 42;
+        float sw = Math.min((w - 44) / 3f, 130);
+        float sx0 = (w - sw * 3 - 16) / 2f;
+        tennisRect.set(sx0, sportY, sx0 + sw, sportY + sportH);
+        bowlingRect.set(sx0 + sw + 8, sportY, sx0 + sw * 2 + 8, sportY + sportH);
+        boxingRect.set(sx0 + sw * 2 + 16, sportY, sx0 + sw * 3 + 16, sportY + sportH);
+
+        bw = Math.min(w * 0.74f, 380);
+        bh = Math.max(360, h - sportY - sportH - 44);
+        bl = (w - bw) / 2f;
+        bt = sportY + sportH + 16;
+        cx = bl + bw / 2f;
+
+        motionRect.set(bl + 16, bt + 34, bl + bw - 16, bt + bh * 0.32f);
+        dcy = bt + bh * 0.44f;
+        dr = Math.min(bw * 0.21f, 58);
+        hy = bt + bh * 0.575f;
+        py = bt + bh * 0.70f;
+        ny = bt + bh * 0.795f;
+        ar = Math.min(bw * 0.16f, 48);
+        ay = bt + bh * 0.705f;
+        br = Math.min(bw * 0.13f, 40);
+        by = bt + bh * 0.825f;
+        sy = bt + bh * 0.925f;
+        sr = 6;
+    }
 
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         float w = getWidth(), h = getHeight();
-        if (w < 10 || h < 10) return;
-        float padB = padBottom();
+        if (w < 40 || h < 100) return;
+        layout();
 
-        // Gesture / slice pad
+        // Backdrop
+        paint.setShader(new LinearGradient(0, 0, 0, h, Color.rgb(10, 16, 32), Color.rgb(6, 10, 22), Shader.TileMode.CLAMP));
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.rgb(10, 15, 32));
-        c.drawRect(0, 0, w, padB, paint);
-        paint.setColor(Color.rgb(25, 45, 75));
-        for (int x = 0; x < w; x += 44) c.drawLine(x, 0, x, padB, paint);
-        for (int y = 0; y < padB; y += 44) c.drawLine(0, y, w, y, paint);
+        c.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        paint.setColor(Color.rgb(28, 52, 80));
+        for (int y = 0; y < h; y += 40) c.drawLine(0, y, w, y, paint);
+
+        // Header
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setColor(Color.rgb(90, 235, 175));
+        paint.setTextSize(19);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText("LINSPORTS 3D  •  WII MOTION REMOTE", w / 2, 28, paint);
+        paint.setTextSize(12);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        paint.setColor(connected ? Color.rgb(120, 240, 170) : Color.rgb(255, 165, 120));
+        c.drawText(connected ? "PAIRED P" + (slot + 1) + "  •  MOTION TRACKING LIVE"
+                : "Not paired - tap console or enter PIN above", w / 2, 46, paint);
+
+        // Sport-only selector
+        drawSportBtn(c, tennisRect, 1, "TENNIS", Color.rgb(60, 175, 235));
+        drawSportBtn(c, bowlingRect, 2, "BOWLING", Color.rgb(235, 175, 55));
+        drawSportBtn(c, boxingRect, 3, "BOXING", Color.rgb(235, 75, 95));
+
+        // Vertical Wii Remote body
+        rect.set(bl, bt, bl + bw, bt + bh);
+        paint.setShader(new LinearGradient(bl, bt, bl + bw, bt + bh,
+                Color.rgb(238, 243, 248), Color.rgb(188, 200, 214), Shader.TileMode.CLAMP));
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(225, 232, 240));
+        c.drawRoundRect(rect, bw * 0.14f, bw * 0.14f, paint);
+        paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(3);
-        paint.setColor(connected ? Color.rgb(50, 220, 255) : Color.rgb(70, 95, 125));
-        c.drawRect(2, 2, w - 2, padB - 2, paint);
+        paint.setColor(connected ? Color.rgb(80, 225, 165) : Color.rgb(125, 140, 160));
+        c.drawRoundRect(rect, bw * 0.14f, bw * 0.14f, paint);
 
+        // IR sensor bar at the top tip
+        rect.set(bl + bw * 0.22f, bt + 10, bl + bw * 0.78f, bt + 24);
         paint.setStyle(Paint.Style.FILL);
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setColor(Color.rgb(120, 225, 255));
-        paint.setTextSize(26);
-        c.drawText("MOTION  /  SLICE PAD", w / 2, 40, paint);
-        paint.setTextSize(17);
-        paint.setColor(Color.rgb(200, 215, 235));
-        c.drawText(hint, w / 2, 70, paint);
+        paint.setColor(Color.rgb(28, 34, 46));
+        c.drawRoundRect(rect, 6, 6, paint);
+        paint.setColor(Color.rgb(255, 85, 105));
+        c.drawCircle(bl + bw * 0.34f, bt + 17, 3.5f, paint);
+        c.drawCircle(bl + bw * 0.66f, bt + 17, 3.5f, paint);
 
-        // Blade trail
+        // Motion / IR pointer tracking panel
+        drawMotionPanel(c);
+
+        // Circular Wii D-pad
+        drawCircularDPad(c);
+
+        // + / - / HOME
+        float smallR = Math.min(17, bw * 0.052f);
+        c.drawCircle(cx - bw * 0.22f, hy, smallR, paint);
+        drawSmallLabel(c, "+", cx - bw * 0.22f, hy, smallR, heldBits.contains(Protocol.BTN_PLUS));
+        c.drawCircle(cx + bw * 0.22f, hy, smallR, paint);
+        drawSmallLabel(c, "-", cx + bw * 0.22f, hy, smallR, heldBits.contains(Protocol.BTN_MINUS));
+        c.drawCircle(cx, hy, smallR * 1.12f, paint);
+        drawSmallLabel(c, "H", cx, hy, smallR * 1.12f, heldBits.contains(Protocol.BTN_HOME));
+
+        // A button (main)
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(heldBits.contains(Protocol.BTN_A) ? Color.rgb(110, 255, 175) : Color.rgb(55, 195, 130));
+        c.drawCircle(cx, ay, ar, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(Color.rgb(255, 255, 255));
+        paint.setStrokeWidth(2);
+        c.drawCircle(cx, ay, ar, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.WHITE);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(ar * 0.95f);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText("A", cx, ay + ar * 0.34f, paint);
+
+        // B trigger (lower, crescent style)
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(heldBits.contains(Protocol.BTN_B) ? Color.rgb(255, 145, 165) : Color.rgb(215, 65, 95));
+        c.drawCircle(cx, by, br, paint);
+        paint.setColor(Color.WHITE);
+        paint.setTextSize(br * 0.85f);
+        c.drawText("B", cx, by + br * 0.30f, paint);
+
+        // Player LEDs + speaker grille
+        for (int i = 0; i < 4; i++) {
+            paint.setColor((connected && slot == i) ? Color.rgb(70, 245, 160) : Color.rgb(150, 160, 175));
+            c.drawCircle(cx - 27 + i * 18, sy, sr, paint);
+        }
+        paint.setColor(Color.rgb(120, 132, 150));
+        for (int i = 0; i < 6; i++) c.drawCircle(cx - 20 + i * 8, sy + 22, 1.6f, paint);
+
+        // Hint at the very bottom
+        paint.setTextSize(11);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        paint.setColor(Color.rgb(140, 190, 225));
+        c.drawText(hint, w / 2, h - 8, paint);
+    }
+
+    private void drawSportBtn(Canvas c, RectF r, int id, String label, int color) {
+        boolean sel = sport == id;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(sel ? color : Color.rgb(28, 42, 64));
+        c.drawRoundRect(r, 10, 10, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(sel ? Color.WHITE : Color.rgb(65, 90, 120));
+        paint.setStrokeWidth(sel ? 2.5f : 1f);
+        c.drawRoundRect(r, 10, 10, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(sel ? Color.rgb(10, 14, 26) : Color.rgb(200, 218, 235));
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(13);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText(label, r.centerX(), r.centerY() + 5, paint);
+    }
+
+    private void drawMotionPanel(Canvas c) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(16, 24, 42));
+        c.drawRoundRect(motionRect, 12, 12, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(Color.rgb(70, 160, 215));
+        paint.setStrokeWidth(1.5f);
+        c.drawRoundRect(motionRect, 12, 12, paint);
+
+        float cx1 = motionRect.left + motionRect.width() * 0.28f;
+        float cy1 = motionRect.centerY();
+        float cx2 = motionRect.left + motionRect.width() * 0.74f;
+        float cy2 = motionRect.centerY();
+        float unit = Math.min(motionRect.width() * 0.20f, motionRect.height() * 0.34f);
+
+        // 3D wireframe Wii Remote rotated by roll / pitch / yaw
+        double cr = Math.cos(roll), sr = Math.sin(roll);
+        double cp = Math.cos(pitch), sp = Math.sin(pitch);
+        double cyw = Math.cos(yaw), syw = Math.sin(yaw);
+        double[][] box = {
+            {-0.25, -1.0, -0.12}, {0.25, -1.0, -0.12}, {0.25, 1.0, -0.12}, {-0.25, 1.0, -0.12},
+            {-0.25, -1.0,  0.12}, {0.25, -1.0,  0.12}, {0.25, 1.0,  0.12}, {-0.25, 1.0,  0.12}
+        };
+        float[][] p = new float[8][2];
+        for (int i = 0; i < 8; i++) {
+            double x = box[i][0], y = box[i][1], z = box[i][2];
+            // roll (around long axis), pitch, yaw
+            double x1 = x * cr - y * sr, y1 = x * sr + y * cr;
+            double y2 = y1 * cp - z * sp, z2 = y1 * sp + z * cp;
+            double x3 = x1 * cyw + z2 * syw, z3 = -x1 * syw + z2 * cyw;
+            double persp = 2.8 / (2.8 + z3 * 0.6);
+            p[i][0] = (float) (cx1 + x3 * unit * persp);
+            p[i][1] = (float) (cy1 + y2 * unit * persp);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.argb(55, 90, 220, 255));
+        android.graphics.Path frontFace = new android.graphics.Path();
+        frontFace.moveTo(p[0][0], p[0][1]);
+        for (int i = 1; i < 4; i++) frontFace.lineTo(p[i][0], p[i][1]);
+        frontFace.close();
+        c.drawPath(frontFace, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2);
+        paint.setColor(Color.rgb(110, 230, 255));
+        for (int a = 0; a < 4; a++) {
+            int b = (a + 1) % 4;
+            c.drawLine(p[a][0], p[a][1], p[b][0], p[b][1], paint);
+            c.drawLine(p[a + 4][0], p[a + 4][1], p[b + 4][0], p[b + 4][1], paint);
+            c.drawLine(p[a][0], p[a][1], p[a + 4][0], p[a + 4][1], paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(connected ? Color.rgb(90, 255, 165) : Color.rgb(130, 150, 175));
+        c.drawCircle((p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2, 3.5f, paint);
+
+        // Virtual IR pointer on a mini TV screen
+        float tvW = motionRect.width() * 0.38f, tvH = motionRect.height() * 0.62f;
+        float tvL = cx2 - tvW / 2, tvT = cy2 - tvH / 2;
+        rect.set(tvL, tvT, tvL + tvW, tvT + tvH);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(8, 26, 44));
+        c.drawRoundRect(rect, 5, 5, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(Color.rgb(60, 130, 180));
+        paint.setStrokeWidth(1.5f);
+        c.drawRoundRect(rect, 5, 5, paint);
+        // sensor bar dots at top edge
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(255, 90, 110));
+        c.drawCircle(tvL + tvW * 0.25f, tvT + 4, 2.5f, paint);
+        c.drawCircle(tvL + tvW * 0.75f, tvT + 4, 2.5f, paint);
+        // crosshair from orientation-derived pointer
+        float px = tvL + (float) (tvW * (0.5 + clamp(pointerX, -1, 1) * 0.44));
+        float py = tvT + (float) (tvH * (0.5 + clamp(pointerY, -1, 1) * 0.44));
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2);
+        paint.setColor(Color.rgb(100, 255, 210));
+        c.drawCircle(px, py, 9, paint);
+        c.drawLine(px - 15, py, px - 5, py, paint);
+        c.drawLine(px + 5, py, px + 15, py, paint);
+        c.drawLine(px, py - 15, px, py - 5, paint);
+        c.drawLine(px, py + 5, px, py + 15, paint);
+
+        // Live swing trail
         long now = System.currentTimeMillis();
-        while (!blade.isEmpty() && now - blade.get(0).t > 240) blade.remove(0);
+        while (!trail.isEmpty() && now - trail.get(0).t > 320) trail.remove(0);
         for (int pass = 0; pass < 2; pass++) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(pass == 0 ? 16 : 6);
+            paint.setStrokeWidth(pass == 0 ? 9 : 3);
             paint.setColor(pass == 0 ? Color.argb(110, 90, 230, 255) : Color.WHITE);
-            for (int i = 1; i < blade.size(); i++) {
-                BladePt a = blade.get(i - 1), b = blade.get(i);
+            for (int i = 1; i < trail.size(); i++) {
+                SwingPt a = trail.get(i - 1), b = trail.get(i);
                 c.drawLine(a.x, a.y, b.x, b.y, paint);
             }
         }
-
-        // Remote body
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.rgb(18, 24, 40));
-        c.drawRect(0, padB, w, h, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(Color.rgb(80, 110, 150));
-        paint.setStrokeWidth(2);
-        c.drawLine(0, padB, w, padB, paint);
-
-        float cy = padB + (h - padB) * 0.56f;
-        rect.set(w * 0.06f, padB + 22, w * 0.94f, h - 18);
-        paint.setColor(Color.rgb(28, 36, 56));
-        paint.setStyle(Paint.Style.FILL);
-        c.drawRoundRect(rect, 34, 34, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(connected ? Color.rgb(60, 220, 150) : Color.rgb(90, 110, 140));
-        paint.setStrokeWidth(3);
-        c.drawRoundRect(rect, 34, 34, paint);
-
-        // Player LEDs
-        for (int i = 0; i < 4; i++) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor((connected && slot == i) ? Color.rgb(70, 240, 160) : Color.rgb(60, 75, 95));
-            c.drawCircle(w * (0.42f + i * 0.053f), padB + 48, 6, paint);
-        }
-
-        // Tilt bubble level (top center of remote)
-        float lx = w * 0.5f, ly = padB + (h - padB) * 0.28f, lr = Math.min(46, (h - padB) * 0.20f);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(3);
-        paint.setColor(Color.rgb(90, 130, 180));
-        c.drawCircle(lx, ly, lr, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.rgb(255, 90, 130));
-        float bx = lx + (float) Math.max(-1, Math.min(1, tiltX)) * (lr - 10);
-        float by = ly + (float) Math.max(-1, Math.min(1, tiltY)) * (lr - 10);
-        c.drawCircle(bx, by, 9, paint);
-
-        // D-pad (left)
-        float dx = w * 0.22f, dy = cy;
-        float dSize = Math.min(58, (h - padB) * 0.28f);
-        paint.setStyle(Paint.Style.FILL);
-        boolean up = heldBits.contains(Protocol.BTN_UP), down = heldBits.contains(Protocol.BTN_DOWN);
-        boolean left = heldBits.contains(Protocol.BTN_LEFT), right = heldBits.contains(Protocol.BTN_RIGHT);
-        paint.setColor(up ? Color.rgb(70, 220, 255) : Color.rgb(55, 68, 92));
-        c.drawRoundRect(dx - dSize * 0.34f, dy - dSize * 1.05f, dSize * 0.68f, dSize * 0.95f, 8, 8, paint);
-        paint.setColor(down ? Color.rgb(70, 220, 255) : Color.rgb(55, 68, 92));
-        c.drawRoundRect(dx - dSize * 0.34f, dy + dSize * 0.10f, dSize * 0.68f, dSize * 0.95f, 8, 8, paint);
-        paint.setColor(left ? Color.rgb(70, 220, 255) : Color.rgb(55, 68, 92));
-        c.drawRoundRect(dx - dSize * 1.05f, dy - dSize * 0.34f, dSize * 0.95f, dSize * 0.68f, 8, 8, paint);
-        paint.setColor(right ? Color.rgb(70, 220, 255) : Color.rgb(55, 68, 92));
-        c.drawRoundRect(dx + dSize * 0.10f, dy - dSize * 0.34f, dSize * 0.95f, dSize * 0.68f, 8, 8, paint);
-
-        // A / B buttons (right)
-        float br = Math.min(44, (h - padB) * 0.20f);
-        float ax = w * 0.68f, ay = cy + br * 0.45f;
-        float bx2 = w * 0.84f, by2 = cy - br * 0.45f;
-        paint.setColor(heldBits.contains(Protocol.BTN_A) ? Color.rgb(120, 255, 170) : Color.rgb(55, 195, 125));
-        c.drawCircle(ax, ay, br, paint);
-        paint.setColor(heldBits.contains(Protocol.BTN_B) ? Color.rgb(255, 140, 160) : Color.rgb(230, 65, 95));
-        c.drawCircle(bx2, by2, br, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setARGB(255, 255, 255, 255);
+        paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(br * 0.95f);
-        c.drawText("A", ax, ay + br * 0.35f, paint);
-        c.drawText("B", bx2, by2 + br * 0.35f, paint);
-
-        // Small + / - / HOME buttons
-        float sr = Math.min(24, (h - padB) * 0.11f);
-        paint.setColor(heldBits.contains(Protocol.BTN_PLUS) ? Color.rgb(120, 225, 255) : Color.rgb(70, 88, 116));
-        c.drawCircle(w * 0.40f, cy - sr * 1.6f, sr, paint);
-        paint.setColor(heldBits.contains(Protocol.BTN_MINUS) ? Color.rgb(120, 225, 255) : Color.rgb(70, 88, 116));
-        c.drawCircle(w * 0.40f, cy + sr * 1.6f, sr, paint);
-        paint.setColor(heldBits.contains(Protocol.BTN_HOME) ? Color.rgb(255, 225, 90) : Color.rgb(70, 88, 116));
-        c.drawCircle(w * 0.52f, cy + sr * 1.6f, sr, paint);
-        paint.setColor(Color.WHITE);
-        paint.setTextSize(sr * 1.3f);
-        c.drawText("+", w * 0.40f, cy - sr * 1.6f + sr * 0.45f, paint);
-        c.drawText("-", w * 0.40f, cy + sr * 1.6f + sr * 0.45f, paint);
-        c.drawText("H", w * 0.52f, cy + sr * 1.6f + sr * 0.45f, paint);
+        paint.setColor(Color.rgb(140, 215, 255));
+        paint.setTextSize(10);
+        c.drawText("3D ORIENTATION", cx1, motionRect.bottom - 7, paint);
+        c.drawText("IR POINTER", cx2, motionRect.bottom - 7, paint);
     }
+
+    private void drawCircularDPad(Canvas c) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(45, 54, 68));
+        c.drawCircle(cx, dcy, dr, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2);
+        paint.setColor(Color.rgb(95, 110, 130));
+        c.drawCircle(cx, dcy, dr, paint);
+        long[] dirs = {Protocol.BTN_UP, Protocol.BTN_RIGHT, Protocol.BTN_DOWN, Protocol.BTN_LEFT};
+        for (int k = 0; k < 4; k++) {
+            boolean on = heldBits.contains(dirs[k]);
+            double a0 = -Math.PI * 0.75 + k * Math.PI * 0.5;
+            double a1 = a0 + Math.PI * 0.5;
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(cx, dcy);
+            for (int s = 0; s <= 8; s++) {
+                double a = a0 + (a1 - a0) * s / 8.0;
+                path.lineTo((float) (cx + Math.cos(a) * (dr - 3)), (float) (dcy + Math.sin(a) * (dr - 3)));
+            }
+            path.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(on ? Color.rgb(75, 225, 255) : Color.rgb(70, 82, 100));
+            c.drawPath(path, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(30, 38, 50));
+        c.drawCircle(cx, dcy, dr * 0.30f, paint);
+    }
+
+    private void drawSmallLabel(Canvas c, String label, float x, float y, float r, boolean on) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(on ? Color.rgb(100, 225, 255) : Color.rgb(70, 82, 100));
+        c.drawCircle(x, y, r, paint);
+        paint.setColor(Color.WHITE);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(r * 1.25f);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText(label, x, y + r * 0.42f, paint);
+    }
+
+    private static double clamp(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked(), idx = e.getActionIndex(), pid = e.getPointerId(idx);
         float x = e.getX(idx), y = e.getY(idx);
+        layout();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (y < padBottom()) {
-                Swipe s = new Swipe();
-                s.sx = s.lx = x; s.sy = s.ly = y; s.st = System.currentTimeMillis(); s.inPad = true;
-                swipes.put(pid, s);
-                blade.add(new BladePt(x, y));
+            if (sport >= 1 && sport <= 3 && (tennisRect.contains(x, y) || bowlingRect.contains(x, y) || boxingRect.contains(x, y))) {
+                int s = tennisRect.contains(x, y) ? 1 : bowlingRect.contains(x, y) ? 2 : 3;
+                if (listener != null) listener.onSport(s);
+                invalidate();
+                return true;
+            }
+            if (motionRect.contains(x, y)) {
+                Swipe sw = new Swipe();
+                sw.sx = sw.lx = x; sw.sy = sw.ly = y; sw.st = System.currentTimeMillis();
+                swipes.put(pid, sw);
+                trail.add(new SwingPt(x, y));
+                invalidate();
+                return true;
+            }
+            long bit = hitButton(x, y);
+            if (bit != 0) {
+                activeButtons.put(pid, bit);
+                if (!heldBits.contains(bit)) heldBits.add(bit);
+                if (listener != null) listener.onButton(bit, true, eventName(bit));
             } else {
-                long bit = hitButton(x, y);
-                if (bit != 0) {
-                    activeButtons.put(pid, bit);
-                    heldBits.add(bit);
-                    if (listener != null) listener.onButton(bit, true, eventName(bit));
-                } else {
-                    // tap on remote body without hitting a button = generic A tap
-                    activeButtons.put(pid, Protocol.BTN_A);
-                    heldBits.add(Protocol.BTN_A);
-                    if (listener != null) listener.onButton(Protocol.BTN_A, true, "A");
-                }
+                // Anywhere else on the vertical body = motion swipe / swing gesture
+                Swipe sw = new Swipe();
+                sw.sx = sw.lx = x; sw.sy = sw.ly = y; sw.st = System.currentTimeMillis();
+                swipes.put(pid, sw);
+                trail.add(new SwingPt(x, y));
             }
             invalidate();
             return true;
@@ -208,23 +405,27 @@ public final class RemoteView extends View {
             for (int i = 0; i < e.getPointerCount(); i++) {
                 int id = e.getPointerId(i);
                 float px = e.getX(i), py = e.getY(i);
-                Swipe s = swipes.get(id);
-                if (s != null) {
-                    blade.add(new BladePt(px, py));
+                Swipe sw = swipes.get(id);
+                if (sw != null) {
+                    trail.add(new SwingPt(px, py));
                     if (listener != null) {
-                        listener.onSlice(s.lx / getWidth(), s.ly / padBottom(), px / getWidth(), py / padBottom());
+                        listener.onSlice((sw.lx - motionRect.left) / motionRect.width(),
+                                (sw.ly - motionRect.top) / motionRect.height(),
+                                (px - motionRect.left) / motionRect.width(),
+                                (py - motionRect.top) / motionRect.height());
                     }
-                    s.lx = px; s.ly = py;
+                    sw.lx = px; sw.ly = py;
                 } else if (activeButtons.containsKey(id)) {
                     long bit = activeButtons.get(id);
                     long nb = hitButton(px, py);
                     if (nb != bit) {
+                        activeButtons.put(id, nb);
                         heldBits.remove(bit);
                         if (listener != null) listener.onButton(bit, false, eventName(bit));
                         if (nb != 0) {
-                            activeButtons.put(id, nb); heldBits.add(nb);
+                            if (!heldBits.contains(nb)) heldBits.add(nb);
                             if (listener != null) listener.onButton(nb, true, eventName(nb));
-                        } else activeButtons.remove(id);
+                        }
                     }
                 }
             }
@@ -232,17 +433,16 @@ public final class RemoteView extends View {
             return true;
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) {
-            Swipe s = swipes.remove(pid);
-            if (s != null && listener != null) {
-                float dx = s.lx - s.sx, dy = s.ly - s.sy;
-                double dist = Math.hypot(dx, dy) / Math.max(1, getWidth());
+            Swipe sw = swipes.remove(pid);
+            if (sw != null && listener != null) {
+                float dx = x - sw.sx, dy = y - sw.sy;
+                double dist = Math.hypot(dx, dy) / Math.max(1, bw);
                 long now = System.currentTimeMillis();
-                if (dist > 0.11 && now - lastMotion > 130) {
+                if (dist > 0.08 && now - lastMotion > 110) {
                     lastMotion = now;
-                    double power = Math.min(1.5, dist * 2.2);
-                    double nx = dx / Math.max(1, getWidth()), ny = dy / Math.max(1, padBottom());
-                    String type = motionForSwipe(dx, dy, dist);
-                    listener.onMotion(type, power, nx, ny);
+                    double power = Math.min(1.5, dist * 2.6);
+                    String type = motionForSwipe(dx, dy);
+                    listener.onMotion(type, power, clamp(dx / Math.max(1, bw), -1, 1), clamp(-dy / Math.max(1, bh), -1, 1));
                 }
             }
             Long bit = activeButtons.remove(pid);
@@ -256,35 +456,28 @@ public final class RemoteView extends View {
         return super.onTouchEvent(e);
     }
 
-    private String motionForSwipe(float dx, float dy, double dist) {
-        if ("sports".equals(gameId)) {
-            if ("bowling".equals(currentSport)) return "THROW";
-            if ("boxing".equals(currentSport)) return dx < 0 ? "PUNCH_L" : "PUNCH_R";
-            return "SWING";
-        }
-        if ("kart".equals(gameId)) return "SHAKE";
-        return dist > 0.25 ? "SWING" : "TAP";
+    private String motionForSwipe(float dx, float dy) {
+        if (sport == 2) return "THROW";
+        if (sport == 3) return dx < 0 ? "PUNCH_L" : "PUNCH_R";
+        return "SWING";
     }
 
-    private String currentSport = "";
-    public void setSport(String sport) { this.currentSport = sport; }
-
     private long hitButton(float x, float y) {
-        float w = getWidth(), h = getHeight(), padB = padBottom();
-        float cy = padB + (h - padB) * 0.56f;
-        float dx = w * 0.22f;
-        float dSize = Math.min(58, (h - padB) * 0.28f);
-        if (Math.abs(x - dx) < dSize * 1.05f && Math.abs(y - cy) < dSize * 1.05f) {
-            if (Math.abs(x - dx) > Math.abs(y - cy)) return x < dx ? Protocol.BTN_LEFT : Protocol.BTN_RIGHT;
-            return y < cy ? Protocol.BTN_UP : Protocol.BTN_DOWN;
+        float smallR = Math.min(17, bw * 0.052f);
+        if (Math.hypot(x - cx, y - hy) < smallR * 1.35f) return Protocol.BTN_HOME;
+        if (Math.hypot(x - (cx - bw * 0.22f), y - hy) < smallR * 1.25f) return Protocol.BTN_PLUS;
+        if (Math.hypot(x - (cx + bw * 0.22f), y - hy) < smallR * 1.25f) return Protocol.BTN_MINUS;
+        if (Math.hypot(x - cx, y - ay) < ar * 1.2f) return Protocol.BTN_A;
+        if (Math.hypot(x - cx, y - by) < br * 1.25f) return Protocol.BTN_B;
+        double d = Math.hypot(x - cx, y - dcy);
+        if (d > dr * 0.25f && d < dr * 1.1f) {
+            double ang = Math.atan2(y - dcy, x - cx);
+            // UP=-pi/2, RIGHT=0, DOWN=pi/2, LEFT=pi
+            if (ang >= -Math.PI * 0.75 && ang < -Math.PI * 0.25) return Protocol.BTN_UP;
+            if (ang >= -Math.PI * 0.25 && ang < Math.PI * 0.25) return Protocol.BTN_RIGHT;
+            if (ang >= Math.PI * 0.25 && ang < Math.PI * 0.75) return Protocol.BTN_DOWN;
+            return Protocol.BTN_LEFT;
         }
-        float br = Math.min(44, (h - padB) * 0.20f);
-        if (Math.hypot(x - w * 0.68f, y - (cy + br * 0.45f)) < br * 1.2f) return Protocol.BTN_A;
-        if (Math.hypot(x - w * 0.84f, y - (cy - br * 0.45f)) < br * 1.2f) return Protocol.BTN_B;
-        float sr = Math.min(24, (h - padB) * 0.11f) * 1.4f;
-        if (Math.hypot(x - w * 0.40f, y - (cy - sr * 1.0f)) < sr) return Protocol.BTN_PLUS;
-        if (Math.hypot(x - w * 0.40f, y - (cy + sr * 1.0f)) < sr) return Protocol.BTN_MINUS;
-        if (Math.hypot(x - w * 0.52f, y - (cy + sr * 1.0f)) < sr) return Protocol.BTN_HOME;
         return 0;
     }
 

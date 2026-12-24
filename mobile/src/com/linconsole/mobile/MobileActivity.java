@@ -4,28 +4,20 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
-import android.os.Handler;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
-import android.view.View;
 import android.view.WindowManager;
 
 import com.linconsole.core.Buttons;
 import com.linconsole.core.ControllerInput;
-import com.linconsole.core.Game;
 import com.linconsole.core.GCanvas;
 import com.linconsole.core.Gfx;
-import com.linconsole.core.Keys;
-import com.linconsole.core.games.FruitNinjaGame;
-import com.linconsole.core.games.KartRacerGame;
 import com.linconsole.core.games.SportsGame;
 
 import java.util.ArrayList;
@@ -33,7 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Standalone phone-only LinConsole: plays all three games natively with touch + tilt. */
+/** Phone-only, portrait LinConsole Mobile: 3D LinSports with touch, tilt and Wii-style motion controls. */
 public final class MobileActivity extends Activity {
     private GameSurface surface;
 
@@ -65,7 +57,7 @@ public final class MobileActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (surface == null || surface.activeGame == null) super.onBackPressed();
+        if (surface == null || !surface.playing) super.onBackPressed();
         else surface.goHome();
     }
 
@@ -73,31 +65,87 @@ public final class MobileActivity extends Activity {
         float x, y; long t;
         BladePt(float x, float y) { this.x = x; this.y = y; this.t = System.currentTimeMillis(); }
     }
+
     private static final class Swipe {
-        float sx, sy, lx, ly; long st; boolean pad;
+        float sx, sy, lx, ly; long st;
+    }
+
+    private static final class HomeButton {
+        float x, y, w, h;
+        int sport;
+        String label, sub;
+        com.linconsole.core.Color accent;
+        HomeButton(float x, float y, float w, float h, int sport, String label, String sub,
+                   com.linconsole.core.Color accent) {
+            this.x = x; this.y = y; this.w = w; this.h = h;
+            this.sport = sport; this.label = label; this.sub = sub; this.accent = accent;
+        }
+        boolean contains(float px, float py) {
+            return px >= x && px <= x + w && py >= y && py <= y + h;
+        }
+    }
+
+    /** Hit region geometry shared by the overlay renderer and touch hit tester. */
+    private static final class Hit {
+        static final int DPAD = 1, BUTTON = 2, SOUND = 3, HOME = 4, SPORT = 5, RESTART = 6;
+        final int kind;
+        final boolean circle;
+        final float x, y, w, h, cx, cy, r;
+        final long bit;
+        final String event;
+        final int sport;
+        Hit(int kind, float x, float y, float w, float h, long bit, String event, int sport) {
+            this.kind = kind; this.circle = false;
+            this.x = x; this.y = y; this.w = w; this.h = h;
+            this.cx = 0; this.cy = 0; this.r = 0;
+            this.bit = bit; this.event = event; this.sport = sport;
+        }
+        Hit(int kind, float cx, float cy, float r, long bit, String event, int sport) {
+            this.kind = kind; this.circle = true;
+            this.x = cx - r; this.y = cy - r; this.w = r * 2; this.h = r * 2;
+            this.cx = cx; this.cy = cy; this.r = r;
+            this.bit = bit; this.event = event; this.sport = sport;
+        }
+        boolean contains(float px, float py) {
+            if (circle) return Math.hypot(px - cx, py - cy) <= r * 1.18f;
+            return px >= x && px <= x + w && py >= y && py <= y + h;
+        }
     }
 
     private static final class GameSurface extends SurfaceView
             implements SurfaceHolder.Callback, Runnable, SensorEventListener {
+        private static final int TENNIS = 1, BOWLING = 2, BOXING = 3;
+
         private final MobileContext ctx;
         private final SensorManager sensorManager;
-        private final Handler main = new Handler();
-        private final List<Game> games = new ArrayList<Game>();
+        private final SportsGame sports = new SportsGame();
         private final List<BladePt> blade = new ArrayList<BladePt>();
         private final Map<Integer, Swipe> swipes = new HashMap<Integer, Swipe>();
-        private final Map<Integer, Long> heldButtons = new HashMap<Integer, Long>();
+        private final Map<Integer, Hit> heldButtons = new HashMap<Integer, Hit>();
         private final List<Long> pressed = new ArrayList<Long>();
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
+        private final List<HomeButton> homeButtons = new ArrayList<HomeButton>();
+        private final List<Hit> hits = new ArrayList<Hit>();
 
         private volatile boolean running;
         private volatile Thread thread;
-        private Game activeGame;
-        private int selected = 0;
-        private double t = 0, lastShake = 0;
-        private double[] grav = {0, 9.81, 0}, prevAcc = {0, 9.81, 0};
-        private int w = 1280, h = 720;
-        private long lastMotion = 0;
+        private boolean playing;
+        private boolean homeGuard;
+        private boolean sensorsRegistered;
+        private int currentSport = 0;
+        private int w = 1080, h = 1920;
+        private double t = 0;
+        private long lastMotion = 0, lastShake = 0, lastSensorSample = 0;
+
+        // Low-pass filtered orientation (radians) and inertial state.
+        private final double[] grav = {0, 9.81, 0};
+        private final double[] prevAcc = {0, 9.81, 0};
+        private final double[] gyr = {0, 0, 0};
+        private double filtRoll = 0, filtPitch = 0, filtYaw = 0;
+        private double angularSpeed = 0;
+
+        // Vertical remote layout, recomputed by layoutOverlay().
+        private float remoteX, remoteY, remoteW, remoteH;
+        private float dCy, dR, aCx, aCy, bCx, bCy, abR, homeCy, homeR, soundCy, soundR;
 
         GameSurface(Activity a) {
             super(a);
@@ -105,26 +153,25 @@ public final class MobileActivity extends Activity {
             setFocusable(true);
             ctx = new MobileContext(a, this::goHome);
             sensorManager = (SensorManager) a.getSystemService(Context.SENSOR_SERVICE);
-            games.add(new FruitNinjaGame());
-            games.add(new SportsGame());
-            games.add(new KartRacerGame());
+            ctx.resize(w, h);
+            try {
+                sports.selectSport(0, ctx);
+                sports.init(ctx);
+                ctx.hud("LINSPORTS 3D", "Tennis • Bowling • Boxing",
+                        "Tilt to move / aim / dodge  •  Swipe to swing / throw / punch");
+            } catch (Exception ignored) {}
         }
 
         void pause() {
             running = false;
-            if (sensorManager != null) sensorManager.unregisterListener(this);
+            unregisterSensors();
             try { if (thread != null) thread.join(500); } catch (Exception ignored) {}
             thread = null;
             ctx.input().clear();
         }
 
         void resume() {
-            if (sensorManager != null) {
-                Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-                if (acc != null) sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
-                Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-                if (gyro != null) sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
-            }
+            registerSensors();
             if (!running && getHolder().getSurface() != null && getHolder().getSurface().isValid()) {
                 running = true;
                 thread = new Thread(this, "LinConsole-Mobile");
@@ -132,15 +179,38 @@ public final class MobileActivity extends Activity {
             }
         }
 
+        private void registerSensors() {
+            if (sensorsRegistered || sensorManager == null) return;
+            try {
+                Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                if (acc != null) sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
+                Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+                if (gyro != null) sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
+                Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                if (rot != null) sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME);
+                sensorsRegistered = true;
+            } catch (Exception ignored) {}
+        }
+
+        private void unregisterSensors() {
+            if (sensorManager == null) return;
+            try {
+                sensorManager.unregisterListener(this);
+                sensorsRegistered = false;
+            } catch (Exception ignored) {}
+        }
+
         void stop() {
             pause();
-            if (activeGame != null) activeGame.dispose();
+            try { sports.dispose(); } catch (Exception ignored) {}
         }
 
         @Override public void surfaceCreated(SurfaceHolder holder) { resume(); }
         @Override public void surfaceChanged(SurfaceHolder holder, int fmt, int width, int height) {
-            w = Math.max(320, width); h = Math.max(240, height);
+            w = Math.max(320, width); h = Math.max(480, height);
             ctx.resize(w, h);
+            homeButtons.clear();
+            hits.clear();
         }
         @Override public void surfaceDestroyed(SurfaceHolder holder) { pause(); }
 
@@ -170,229 +240,372 @@ public final class MobileActivity extends Activity {
             }
         }
 
-        private void launch(int i) {
-            if (i < 0 || i >= games.size()) return;
+        private void startSport(int s) {
+            if (s < TENNIS || s > BOXING) return;
             goHome();
-            activeGame = games.get(i);
-            selected = i;
-            activeGame.init(ctx);
-            ctx.sound("menu");
+            ctx.resize(w, h);
+            playing = true;
+            currentSport = s;
+            try { sports.selectSport(s, ctx); } catch (Exception ignored) {}
             ctx.input().clear();
             blade.clear();
+            ctx.sound("menu");
+            ctx.buzzAll(20);
         }
 
         void goHome() {
-            if (activeGame != null) {
-                activeGame.dispose();
-                activeGame = null;
-                ctx.input().clear();
-                pressed.clear();
-                heldButtons.clear();
-                swipes.clear();
-            }
+            if (homeGuard) return;
+            homeGuard = true;
+            try {
+                sports.selectSport(0, ctx);
+            } catch (Exception ignored) {}
+            homeGuard = false;
+            playing = false;
+            currentSport = 0;
+            ctx.input().clear();
+            pressed.clear();
+            heldButtons.clear();
+            swipes.clear();
+            blade.clear();
+            ctx.hud("LINSPORTS 3D", "Tennis • Bowling • Boxing",
+                    "Tilt to move / aim / dodge  •  Swipe to swing / throw / punch");
         }
 
         private void update(double dt) {
             long now = System.currentTimeMillis();
-            while (!blade.isEmpty() && now - blade.get(0).t > 240) blade.remove(0);
-            if (activeGame == null) return;
+            while (!blade.isEmpty() && now - blade.get(0).t > 260) blade.remove(0);
             ctx.resize(w, h);
-            // Deliver discrete button events created by the touch overlay
             ControllerInput in = ctx.input();
             String[] ev;
             while ((ev = in.pollEvent()) != null) {
-                activeGame.onControllerEvent(0, "EVENT", ev, ctx);
+                if (playing) {
+                    if ("1".equals(ev[0])) { startSport(TENNIS); break; }
+                    if ("2".equals(ev[0])) { startSport(BOWLING); break; }
+                    if ("3".equals(ev[0])) { startSport(BOXING); break; }
+                    try { sports.onControllerEvent(0, "EVENT", ev, ctx); } catch (Exception ignored) {}
+                }
             }
-            activeGame.update(dt, ctx);
+            try { sports.update(dt, ctx); } catch (Exception ignored) {}
         }
 
         private void render(GCanvas g) {
-            if (activeGame == null) renderHome(g);
-            else {
-                activeGame.render(g, w, h, ctx);
-                drawTouchOverlay(g);
+            try { sports.render(g, w, h, ctx); } catch (Exception ignored) {}
+            if (!playing) {
+                renderHome(g);
+            } else {
+                drawMotionPad(g);
+                drawRemotePanel(g);
+                drawBlade(g);
             }
-            drawBlade(g);
+        }
+
+        /** Upper ~55% of the portrait screen: swing/swipe pad with live tilt crosshair. */
+        private void drawMotionPad(GCanvas g) {
+            float padB = padBottom();
+            float s = Math.min(w, h) / 1080f;
+            g.setColor(Gfx.argb(60, 8, 14, 30));
+            g.fillRect(0, (int) (padB - 18 * s), w, (int) (18 * s));
+            g.setColor(Gfx.argb(230, 70, 190, 255));
+            g.fillRect(0, (int) (padB - 3 * s), w, (int) (3 * s));
+
+            // Subtle motion-pad guide rings
+            float cx = w * 0.5f, cy = padB * 0.52f;
+            g.setColor(Gfx.argb(70, 110, 200, 255));
+            g.setStrokeWidth(Math.max(1.5f, 2f * s));
+            float r = Math.min(w, padB) * 0.36f;
+            g.drawOval((int) (cx - r), (int) (cy - r), (int) (r * 2), (int) (r * 2));
+            g.setColor(Gfx.argb(45, 110, 200, 255));
+            g.drawLine((int) (cx - r * 1.25f), (int) cy, (int) (cx + r * 1.25f), (int) cy);
+            g.drawLine((int) cx, (int) (cy - r * 1.25f), (int) cx, (int) (cy + r * 1.25f));
+
+            // Live tilt crosshair (from low-pass filtered roll/pitch)
+            float tx = cx + (float) Gfx.clamp(filtRoll / 0.65, -1, 1) * (w * 0.38f);
+            float ty = cy + (float) Gfx.clamp(filtPitch / 0.65, -1, 1) * (padB * 0.36f);
+            float cr = Math.max(10, 18 * s);
+            g.setColor(Gfx.argb(210, 90, 235, 255));
+            g.setStrokeWidth(Math.max(2f, 3f * s));
+            g.drawOval((int) (tx - cr), (int) (ty - cr), (int) (cr * 2), (int) (cr * 2));
+            g.drawLine((int) (tx - cr * 1.8f), (int) ty, (int) (tx - cr * 0.55f), (int) ty);
+            g.drawLine((int) (tx + cr * 0.55f), (int) ty, (int) (tx + cr * 1.8f), (int) ty);
+            g.drawLine((int) tx, (int) (ty - cr * 1.8f), (int) tx, (int) (ty - cr * 0.55f));
+            g.drawLine((int) tx, (int) (ty + cr * 0.55f), (int) tx, (int) (ty + cr * 1.8f));
+            g.setColor(Gfx.rgb(180, 245, 255));
+            g.fillOval((int) (tx - cr * 0.22f), (int) (ty - cr * 0.22f),
+                    (int) (cr * 0.44f), (int) (cr * 0.44f));
+
+            // HUD (all non-empty lines) + action hint
+            Gfx.centerText(g, ctx.hudLine(), w / 2, (int) (30 * s),
+                    fitFont(g, ctx.hudLine(), w - 28 * s, (int) (20 * s), true),
+                    Gfx.rgb(150, 235, 255));
+            String action = currentSport == BOWLING ? "SWIPE UP / SHAKE TO THROW"
+                    : (currentSport == BOXING ? "SWIPE LEFT / RIGHT OR SHAKE TO PUNCH"
+                    : "SWIPE FAST OR SHAKE TO SWING");
+            Gfx.centerText(g, action, w / 2, (int) (padB - 34 * s),
+                    fitFont(g, action, w - 28 * s, (int) (17 * s), true), Gfx.rgb(255, 225, 120));
+        }
+
+        /** Lower ~45%: vertical Wii-Remote-styled vertical controller panel. */
+        private void drawRemotePanel(GCanvas g) {
+            layoutOverlay();
+            float padB = padBottom();
+            float panelH = h - padB;
+            float s = Math.min(w, h) / 1080f;
+
+            g.setColor(Gfx.argb(215, 8, 12, 26));
+            g.fillRect(0, (int) padB, w, (int) panelH);
+            Gfx.centerText(g, "MOTION REMOTE", (int) (w * 0.5f), (int) (padB + 26 * s),
+                    Gfx.font((int) (16 * s), true), Gfx.rgb(140, 190, 235));
+
+            // Tall slim remote silhouette
+            float rad = remoteW * 0.16f;
+            Gfx.roundRectBorder(g, remoteX, remoteY, remoteW, remoteH, rad,
+                    Gfx.argb(255, 26, 32, 52), Gfx.argb(240, 105, 145, 195), Math.max(2f, 3f * s));
+            Gfx.roundRect(g, remoteX + remoteW * 0.06f, remoteY + remoteH * 0.02f,
+                    remoteW * 0.10f, remoteH * 0.94f, remoteW * 0.05f, Gfx.argb(75, 255, 255, 255));
+            Gfx.roundRect(g, remoteX + remoteW * 0.10f, remoteY + remoteH * 0.94f,
+                    remoteW * 0.80f, remoteH * 0.035f, remoteW * 0.03f, Gfx.argb(110, 90, 105, 130));
+            // Speaker grille
+            g.setColor(Gfx.argb(160, 12, 16, 28));
+            for (int i = -1; i <= 1; i++) {
+                g.fillOval((int) (w * 0.5f + i * 12 * s - 3 * s), (int) (remoteY + remoteH * 0.045f),
+                        (int) (6 * s), (int) (6 * s));
+            }
+
+            // Sound toggle near the top of the remote
+            g.setColor(ctx.isSoundEnabled() ? Gfx.rgb(65, 190, 245) : Gfx.rgb(95, 100, 118));
+            g.fillOval((int) (w * 0.5f - soundR), (int) (soundCy - soundR),
+                    (int) (soundR * 2), (int) (soundR * 2));
+            Gfx.centerText(g, ctx.isSoundEnabled() ? "♪" : "×", (int) (w * 0.5f),
+                    (int) (soundCy + soundR * 0.36f), Gfx.font((int) (soundR * 1.2f), true),
+                    Gfx.rgb(255, 255, 255));
+            Gfx.centerText(g, "SOUND", (int) (w * 0.5f), (int) (soundCy + soundR + 14 * s),
+                    Gfx.font((int) Math.max(11, 11 * s), true), Gfx.rgb(165, 185, 210));
+
+            // Circular D-pad
+            g.setColor(Gfx.rgb(40, 48, 70));
+            g.fillOval((int) (w * 0.5f - dR), (int) (dCy - dR), (int) (dR * 2), (int) (dR * 2));
+            g.setColor(Gfx.rgb(95, 118, 155));
+            g.setStrokeWidth(Math.max(2f, 3f * s));
+            g.drawOval((int) (w * 0.5f - dR), (int) (dCy - dR), (int) (dR * 2), (int) (dR * 2));
+            boolean up = pressed.contains(Buttons.BTN_UP), down = pressed.contains(Buttons.BTN_DOWN);
+            boolean left = pressed.contains(Buttons.BTN_LEFT), right = pressed.contains(Buttons.BTN_RIGHT);
+            float ax = w * 0.5f;
+            g.setColor(up ? Gfx.rgb(75, 225, 255) : Gfx.rgb(75, 92, 124));
+            g.fillPolygon(new int[]{(int) ax, (int) (ax - dR * 0.34f), (int) (ax + dR * 0.34f)},
+                    new int[]{(int) (dCy - dR * 0.86f), (int) (dCy - dR * 0.22f), (int) (dCy - dR * 0.22f)}, 3);
+            g.setColor(down ? Gfx.rgb(75, 225, 255) : Gfx.rgb(75, 92, 124));
+            g.fillPolygon(new int[]{(int) ax, (int) (ax - dR * 0.34f), (int) (ax + dR * 0.34f)},
+                    new int[]{(int) (dCy + dR * 0.86f), (int) (dCy + dR * 0.22f), (int) (dCy + dR * 0.22f)}, 3);
+            g.setColor(left ? Gfx.rgb(75, 225, 255) : Gfx.rgb(75, 92, 124));
+            g.fillPolygon(new int[]{(int) (ax - dR * 0.86f), (int) (ax - dR * 0.22f), (int) (ax - dR * 0.22f)},
+                    new int[]{(int) dCy, (int) (dCy - dR * 0.34f), (int) (dCy + dR * 0.34f)}, 3);
+            g.setColor(right ? Gfx.rgb(75, 225, 255) : Gfx.rgb(75, 92, 124));
+            g.fillPolygon(new int[]{(int) (ax + dR * 0.86f), (int) (ax + dR * 0.22f), (int) (ax + dR * 0.22f)},
+                    new int[]{(int) dCy, (int) (dCy - dR * 0.34f), (int) (dCy + dR * 0.34f)}, 3);
+            g.setColor(Gfx.rgb(55, 65, 90));
+            g.fillOval((int) (ax - dR * 0.20f), (int) (dCy - dR * 0.20f),
+                    (int) (dR * 0.40f), (int) (dR * 0.40f));
+
+            // A and B action buttons
+            g.setColor(pressed.contains(Buttons.BTN_A) ? Gfx.rgb(130, 255, 175) : Gfx.rgb(45, 175, 105));
+            g.fillOval((int) (aCx - abR), (int) (aCy - abR), (int) (abR * 2), (int) (abR * 2));
+            g.setColor(pressed.contains(Buttons.BTN_B) ? Gfx.rgb(255, 145, 165) : Gfx.rgb(210, 55, 85));
+            g.fillOval((int) (bCx - abR), (int) (bCy - abR), (int) (abR * 2), (int) (abR * 2));
+            Gfx.centerText(g, "A", (int) aCx, (int) (aCy + abR * 0.34f),
+                    Gfx.font((int) (abR), true), Gfx.rgb(255, 255, 255));
+            Gfx.centerText(g, "B", (int) bCx, (int) (bCy + abR * 0.34f),
+                    Gfx.font((int) (abR), true), Gfx.rgb(255, 255, 255));
+
+            // HOME button
+            g.setColor(pressed.contains(Buttons.BTN_HOME) ? Gfx.rgb(120, 190, 255) : Gfx.rgb(70, 88, 116));
+            g.fillOval((int) (w * 0.5f - homeR), (int) (homeCy - homeR),
+                    (int) (homeR * 2), (int) (homeR * 2));
+            Gfx.centerText(g, "HOME", (int) (w * 0.5f), (int) (homeCy + homeR * 0.30f),
+                    Gfx.font((int) Math.max(11, homeR * 0.52f), true), Gfx.rgb(255, 255, 255));
+
+            // Flanking quick buttons: sport select 1/2/3 on the left, RESTART on the right
+            for (Hit hit : hits) {
+                if (hit.kind != Hit.SPORT && hit.kind != Hit.RESTART) continue;
+                boolean isSel = hit.kind == Hit.SPORT && hit.sport == currentSport;
+                Gfx.roundRectBorder(g, hit.x, hit.y, hit.w, hit.h, Math.max(6, 10 * s),
+                        isSel ? Gfx.argb(225, 35, 115, 95) : Gfx.argb(225, 20, 28, 46),
+                        isSel ? Gfx.rgb(95, 235, 175) : Gfx.argb(180, 90, 120, 160),
+                        Math.max(1.5f, 2f * s));
+                String label = hit.kind == Hit.RESTART ? "R" : String.valueOf(hit.sport);
+                Gfx.centerText(g, label, (int) (hit.x + hit.w * 0.5f),
+                        (int) (hit.y + hit.h * 0.70f),
+                        Gfx.font((int) Math.max(16, 20 * s), true), Gfx.rgb(235, 245, 255));
+            }
+            Gfx.centerText(g, "1 TENNIS   2 BOWLING   3 BOXING   •   R RESTART",
+                    (int) (w * 0.5f), (int) (h - 16 * s),
+                    fitFont(g, "1 TENNIS   2 BOWLING   3 BOXING   •   R RESTART", w - 20 * s,
+                            (int) (13 * s), false), Gfx.rgb(135, 170, 205));
+        }
+
+        private void layoutOverlay() {
+            hits.clear();
+            float padB = padBottom();
+            float panelH = h - padB;
+            float cx = w * 0.5f;
+            remoteW = Math.min(w * 0.34f, panelH * 0.44f);
+            remoteH = panelH * 0.88f;
+            remoteX = cx - remoteW * 0.5f;
+            remoteY = padB + panelH * 0.055f;
+
+            soundR = remoteW * 0.09f;
+            soundCy = remoteY + remoteH * 0.095f;
+            dR = remoteW * 0.34f;
+            dCy = remoteY + remoteH * 0.29f;
+            abR = remoteW * 0.175f;
+            aCx = cx + remoteW * 0.19f;
+            bCx = cx - remoteW * 0.19f;
+            aCy = bCy = remoteY + remoteH * 0.58f;
+            homeR = remoteW * 0.11f;
+            homeCy = remoteY + remoteH * 0.80f;
+
+            hits.add(new Hit(Hit.SOUND, cx, soundCy, soundR, Buttons.BTN_PLUS, null, 0));
+            hits.add(new Hit(Hit.DPAD, cx, dCy, dR, 0, null, 0));
+            hits.add(new Hit(Hit.BUTTON, aCx, aCy, abR, Buttons.BTN_A, "A", 0));
+            hits.add(new Hit(Hit.BUTTON, bCx, bCy, abR, Buttons.BTN_B, "B", 0));
+            hits.add(new Hit(Hit.HOME, cx, homeCy, homeR, Buttons.BTN_HOME, null, 0));
+
+            float gap = Math.max(8f, w * 0.018f);
+            float chipW = Math.min(w * 0.135f, remoteW * 0.46f);
+            float chipH = panelH * 0.085f;
+            float leftX = remoteX - gap - chipW;
+            for (int i = 0; i < 3; i++) {
+                float cy = remoteY + remoteH * (0.16f + i * 0.20f);
+                hits.add(new Hit(Hit.SPORT, leftX, cy - chipH * 0.5f, chipW, chipH,
+                        0, String.valueOf(i + 1), i + 1));
+            }
+            float rightX = remoteX + remoteW + gap;
+            float restartCy = remoteY + remoteH * 0.26f;
+            hits.add(new Hit(Hit.RESTART, rightX, restartCy - chipH * 0.5f, chipW, chipH,
+                    0, "RESTART", 0));
         }
 
         private void drawBlade(GCanvas g) {
-            if (blade.size() < 2 || activeGame == null || "kart".equals(activeGame.id())) return;
+            if (blade.size() < 2) return;
             for (int pass = 0; pass < 2; pass++) {
-                g.setStrokeWidth(pass == 0 ? 14 : 5);
+                g.setStrokeWidth(pass == 0 ? 16 : 5);
                 g.setStrokeCapRound();
                 g.setColor(pass == 0 ? Gfx.argb(110, 90, 230, 255) : Gfx.rgb(255, 255, 255));
                 for (int i = 1; i < blade.size(); i++) {
                     BladePt a = blade.get(i - 1), b = blade.get(i);
+                    if (a.y > padBottom() || b.y > padBottom()) continue;
                     g.drawLine((int) a.x, (int) a.y, (int) b.x, (int) b.y);
                 }
             }
         }
 
-        private float padBottom() { return h * 0.62f; }
-
-        private void drawTouchOverlay(GCanvas g) {
-            // Remote panel + motion/slice pad divider
-            float padB = padBottom();
-            g.setColor(Gfx.argb(180, 8, 12, 26));
-            g.fillRect(0, (int) padB, w, h - (int) padB);
-            g.setColor(Gfx.argb(210, 70, 180, 255));
-            g.fillRect(0, (int) padB, w, 3);
-
-            float cy = padB + (h - padB) * 0.54f;
-            float s = Math.min(w / 900f, (h - padB) / 240f);
-            float dSize = Math.min(58 * s, (h - padB) * 0.28f);
-            float dx = w * 0.16f;
-            boolean up = pressed.contains(Buttons.BTN_UP), down = pressed.contains(Buttons.BTN_DOWN);
-            boolean left = pressed.contains(Buttons.BTN_LEFT), right = pressed.contains(Buttons.BTN_RIGHT);
-            g.setColor(up ? Gfx.rgb(70, 220, 255) : Gfx.rgb(45, 58, 82));
-            g.fillRoundRect((int) (dx - dSize * 0.34f), (int) (cy - dSize * 1.05f), (int) (dSize * 0.68f), (int) (dSize * 0.95f), (int) (dSize * 0.16f), (int) (dSize * 0.16f));
-            g.setColor(down ? Gfx.rgb(70, 220, 255) : Gfx.rgb(45, 58, 82));
-            g.fillRoundRect((int) (dx - dSize * 0.34f), (int) (cy + dSize * 0.10f), (int) (dSize * 0.68f), (int) (dSize * 0.95f), (int) (dSize * 0.16f), (int) (dSize * 0.16f));
-            g.setColor(left ? Gfx.rgb(70, 220, 255) : Gfx.rgb(45, 58, 82));
-            g.fillRoundRect((int) (dx - dSize * 1.05f), (int) (cy - dSize * 0.34f), (int) (dSize * 0.95f), (int) (dSize * 0.68f), (int) (dSize * 0.16f), (int) (dSize * 0.16f));
-            g.setColor(right ? Gfx.rgb(70, 220, 255) : Gfx.rgb(45, 58, 82));
-            g.fillRoundRect((int) (dx + dSize * 0.10f), (int) (cy - dSize * 0.34f), (int) (dSize * 0.95f), (int) (dSize * 0.68f), (int) (dSize * 0.16f), (int) (dSize * 0.16f));
-
-            float br = Math.min(46 * s, (h - padB) * 0.24f);
-            float ax = w * 0.74f, ay = cy + br * 0.35f;
-            float bx = w * 0.88f, by = cy - br * 0.35f;
-            g.setColor(pressed.contains(Buttons.BTN_A) ? Gfx.rgb(120, 255, 170) : Gfx.rgb(45, 170, 105));
-            g.fillOval((int) (ax - br), (int) (ay - br), (int) (br * 2), (int) (br * 2));
-            g.setColor(pressed.contains(Buttons.BTN_B) ? Gfx.rgb(255, 140, 160) : Gfx.rgb(205, 55, 85));
-            g.fillOval((int) (bx - br), (int) (by - br), (int) (br * 2), (int) (br * 2));
-            Gfx.centerText(g, "A", (int) ax, (int) (ay + br * 0.35f), Gfx.font((int) (br), true), Gfx.rgb(255, 255, 255));
-            Gfx.centerText(g, "B", (int) bx, (int) (by + br * 0.35f), Gfx.font((int) (br), true), Gfx.rgb(255, 255, 255));
-
-            float hr = Math.min(28 * s, (h - padB) * 0.14f);
-            g.setColor(Gfx.rgb(70, 88, 116));
-            g.fillOval((int) (w * 0.50f - hr), (int) (cy - hr), (int) (hr * 2), (int) (hr * 2));
-            Gfx.centerText(g, "HOME", (int) (w * 0.50f), (int) (cy + hr * 0.35f),
-                    Gfx.font((int) (hr * 0.62f), true), Gfx.rgb(255, 255, 255));
-
-            float sr = Math.min(20 * s, (h - padB) * 0.10f);
-            g.setColor(ctx.isSoundEnabled() ? Gfx.rgb(60, 175, 235) : Gfx.rgb(95, 100, 115));
-            g.fillOval((int) (w * 0.50f - sr), (int) (cy - hr * 2.3f - sr), (int) (sr * 2), (int) (sr * 2));
-            Gfx.centerText(g, ctx.isSoundEnabled() ? "♪" : "×", (int) (w * 0.50f),
-                    (int) (cy - hr * 2.3f + sr * 0.35f), Gfx.font((int) (sr * 1.2f), true), Gfx.rgb(255, 255, 255));
-
-            // Hint / HUD
-            Gfx.centerText(g, ctx.hudLine(), (int) (w * 0.5f), (int) (padB + 26 * s),
-                    Gfx.font((int) Math.max(14, 18 * s), true), Gfx.rgb(135, 225, 255));
-            Gfx.centerText(g, activeGame.controlHint(), (int) (w * 0.5f), (int) (padB + 48 * s),
-                    Gfx.font((int) Math.max(12, 14 * s), false), Gfx.rgb(200, 215, 235));
-        }
-
+        /** 3D LinSports launch screen: 3D background from SportsGame + portrait home overlay. */
         private void renderHome(GCanvas g) {
-            double s = Math.min(w, h) / 720.0;
-            Gfx.starfield(g, w, h, (long) (t * 1000), 85);
-            g.setColor(Gfx.argb(45, 40, 180, 255));
-            for (int i = 0; i < 12; i++) {
-                double gy = h * 0.74 + i * i * 2.6 * s + (t * 26 * s) % (22 * s);
-                if (gy < h) g.drawLine(0, (int) gy, w, (int) gy);
-            }
-            Gfx.centerGlowText(g, "LinConsole Mobile", w / 2, (int) (86 * s),
-                    Gfx.font((int) (56 * s), true), Gfx.rgb(255, 255, 255), Gfx.rgb(50, 200, 255));
-            Gfx.centerText(g, "SOLO PLAY  •  SWIPE + TILT  •  NO PC REQUIRED", w / 2, (int) (118 * s),
-                    Gfx.font((int) (17 * s), false), Gfx.rgb(160, 205, 245));
+            layoutHome();
+            float s = w / 1080f;
+            g.setColor(Gfx.argb(145, 6, 10, 24));
+            g.fillRect(0, 0, w, h);
+            Gfx.centerGlowText(g, "LINSPORTS 3D", w / 2, (int) (h * 0.095f),
+                    Gfx.font((int) (58 * s), true), Gfx.rgb(255, 255, 255), Gfx.rgb(50, 220, 140));
+            Gfx.centerText(g, "TENNIS  •  BOWLING  •  BOXING", w / 2, (int) (h * 0.145f),
+                    Gfx.font((int) (20 * s), true), Gfx.rgb(160, 235, 205));
+            Gfx.centerText(g, "Swipe + Tilt + Wii-style Motion Remote", w / 2, (int) (h * 0.185f),
+                    Gfx.font((int) (16 * s), false), Gfx.rgb(165, 200, 235));
 
-            int[] colors = { Gfx.rgb(255, 92, 130).argb, Gfx.rgb(60, 220, 130).argb, Gfx.rgb(255, 195, 45).argb };
-            double cw = Math.min(300 * s, w / 3.6), gap = 20 * s;
-            double total = cw * games.size() + gap * (games.size() - 1);
-            double x0 = (w - total) / 2, y = h * 0.28;
-            for (int i = 0; i < games.size(); i++) {
-                double x = x0 + i * (cw + gap), ch = Math.min(290 * s, h * 0.50);
-                boolean sel = i == selected;
-                double pulse = sel ? 0.5 + 0.5 * Math.sin(t * 4) : 0;
-                Gfx.roundRectBorder(g, x, y, cw, ch, 18 * s, Gfx.argb(225, 15, 24, 42),
-                        sel ? Gfx.argb((int) (150 + pulse * 100), (colors[i] >> 16) & 255,
-                                (colors[i] >> 8) & 255, colors[i] & 255) : Gfx.argb(140, 70, 90, 120),
-                        sel ? 3.5f * (float) s : 1.5f * (float) s);
-                Gfx.centerText(g, games.get(i).title(), (int) (x + cw / 2), (int) (y + 170 * s),
-                        Gfx.font((int) (24 * s), true), Gfx.rgb(255, 255, 255));
-                Gfx.centerText(g, games.get(i).subtitle(), (int) (x + cw / 2), (int) (y + 198 * s),
-                        Gfx.font((int) (14 * s), false), Gfx.rgb(180, 205, 230));
-                Gfx.roundRect(g, x + cw / 2 - 52 * s, y + 220 * s, 104 * s, 30 * s, 8 * s,
-                        sel ? new com.linconsole.core.Color(colors[i]) : Gfx.rgb(45, 60, 85));
-                Gfx.centerText(g, sel ? "TAP TO PLAY" : "SELECT", (int) (x + cw / 2), (int) (y + 240 * s),
-                        Gfx.font((int) (13 * s), true), sel ? Gfx.rgb(10, 14, 26) : Gfx.rgb(200, 215, 235));
-                drawHomeArt(g, i, x + cw / 2, y + 82 * s, s);
-            }
-
-            Gfx.centerText(g, "Tilt phone to steer/aim  •  Swipe the upper pad to slice/swing  •  Use D-pad & A/B below",
-                    w / 2, (int) (h - 64 * s), Gfx.font((int) (15 * s), false), Gfx.rgb(145, 190, 225));
-            Gfx.centerText(g, "Want to play on Linux TV? Install LinConsole-Android.apk (Remote) + LinConsole-Linux.zip",
-                    w / 2, (int) (h - 38 * s), Gfx.font((int) (13 * s), false), Gfx.rgb(100, 220, 165));
-        }
-
-        private void drawHomeArt(GCanvas g, int idx, double cx, double cy, double s) {
-            GCanvas g2 = g.create();
-            g2.translate(cx, cy);
-            if (idx == 0) {
-                com.linconsole.core.Color[] fc = {
-                    Gfx.rgb(38, 184, 78), Gfx.rgb(255, 148, 28), Gfx.rgb(226, 45, 58), Gfx.rgb(124, 196, 52)
-                };
-                double[] xs = {-52, -16, 22, 58}, ys = {10, -16, 8, -20};
-                for (int i = 0; i < 4; i++) {
-                    g2.setColor(fc[i]);
-                    g2.fillOval((int) (xs[i] * s - 20 * s), (int) (ys[i] * s - 20 * s), (int) (40 * s), (int) (40 * s));
+            for (HomeButton b : homeButtons) {
+                com.linconsole.core.Color border = b.sport == 0 ? Gfx.rgb(65, 225, 150) : b.accent;
+                Gfx.roundRectBorder(g, b.x, b.y, b.w, b.h, 20 * s,
+                        b.sport == 0 ? Gfx.argb(240, 22, 95, 72) : Gfx.argb(220, 16, 24, 42),
+                        border, b.sport == 0 ? 4f * s : 2.5f * s);
+                if (b.sport == 0) {
+                    Gfx.centerText(g, b.label, (int) (b.x + b.w / 2), (int) (b.y + b.h * 0.56f),
+                            Gfx.font((int) (36 * s), true), Gfx.rgb(255, 255, 255));
+                    Gfx.centerText(g, b.sub, (int) (b.x + b.w / 2), (int) (b.y + b.h * 0.82f),
+                            Gfx.font((int) (14 * s), false), Gfx.rgb(220, 255, 235));
+                } else {
+                    float ir = b.h * 0.30f;
+                    float icx = b.x + b.h * 0.62f;
+                    float icy = b.y + b.h * 0.5f;
+                    g.setColor(b.accent);
+                    g.fillOval((int) (icx - ir), (int) (icy - ir), (int) (ir * 2), (int) (ir * 2));
+                    Gfx.centerText(g, String.valueOf(b.sport), (int) icx, (int) (icy + ir * 0.35f),
+                            Gfx.font((int) (ir * 1.1f), true), Gfx.rgb(10, 14, 26));
+                    g.setColor(Gfx.rgb(255, 255, 255));
+                    g.setFont(Gfx.font((int) (26 * s), true));
+                    g.drawString(b.label, (int) (b.x + b.h * 1.25f), (int) (b.y + b.h * 0.50f));
+                    g.setColor(Gfx.rgb(170, 200, 225));
+                    g.setFont(Gfx.font((int) (15 * s), false));
+                    g.drawString(b.sub, (int) (b.x + b.h * 1.25f), (int) (b.y + b.h * 0.78f));
                 }
-                g2.setStrokeWidth(5 * (float) s);
-                g2.setColor(Gfx.rgb(255, 255, 255));
-                g2.drawLine((int) (-80 * s), (int) (38 * s), (int) (80 * s), (int) (-40 * s));
-            } else if (idx == 1) {
-                g2.setColor(Gfx.rgb(40, 130, 200));
-                g2.fillOval((int) (-78 * s), (int) (-34 * s), (int) (156 * s), (int) (86 * s));
-                g2.setStrokeWidth(3 * (float) s);
-                g2.setColor(Gfx.rgb(255, 255, 255));
-                g2.drawOval((int) (-78 * s), (int) (-34 * s), (int) (156 * s), (int) (86 * s));
-                g2.drawLine(0, (int) (-34 * s), 0, (int) (52 * s));
-                g2.setColor(Gfx.rgb(230, 245, 40));
-                g2.fillOval((int) (18 * s), (int) (-54 * s), (int) (26 * s), (int) (26 * s));
-            } else {
-                g2.setColor(Gfx.rgb(60, 65, 75));
-                g2.fillPolygon(new int[]{(int) (-100 * s), (int) (100 * s), (int) (40 * s), (int) (-40 * s)},
-                        new int[]{(int) (-44 * s), (int) (-44 * s), (int) (52 * s), (int) (52 * s)}, 4);
-                g2.setColor(Gfx.rgb(255, 255, 255));
-                g2.fillRect((int) (-2 * s), (int) (-42 * s), (int) (4 * s), (int) (86 * s));
-                g2.setColor(Gfx.rgb(235, 45, 60));
-                g2.fillOval((int) (-26 * s), (int) (2 * s), (int) (52 * s), (int) (24 * s));
-                g2.setColor(Gfx.rgb(255, 195, 45));
-                g2.fillOval((int) (-34 * s), (int) (-34 * s), (int) (68 * s), (int) (12 * s));
             }
-            g2.dispose();
+            Gfx.centerText(g, "Tilt to move / aim / dodge  •  Swipe the upper pad to swing",
+                    w / 2, (int) (h * 0.90f),
+                    fitFont(g, "Tilt to move / aim / dodge  •  Swipe the upper pad to swing",
+                            w - 24 * s, (int) (16 * s), false), Gfx.rgb(150, 195, 230));
+            Gfx.centerText(g, "A / B buttons, D-pad and HOME on the remote below",
+                    w / 2, (int) (h * 0.935f),
+                    fitFont(g, "A / B buttons, D-pad and HOME on the remote below",
+                            w - 24 * s, (int) (15 * s), false), Gfx.rgb(130, 175, 215));
         }
 
-        private int cardAt(float x, float y) {
-            double s = Math.min(w, h) / 720.0;
-            double cw = Math.min(300 * s, w / 3.6), gap = 20 * s;
-            double total = cw * games.size() + gap * (games.size() - 1);
-            double x0 = (w - total) / 2, cy = h * 0.28;
-            double ch = Math.min(290 * s, h * 0.50);
-            for (int i = 0; i < games.size(); i++) {
-                double cx = x0 + i * (cw + gap);
-                if (x >= cx && x <= cx + cw && y >= cy && y <= cy + ch) return i;
+        private void layoutHome() {
+            homeButtons.clear();
+            float s = w / 1080f;
+            float bw = w * 0.80f, bx = w * 0.10f;
+            float playY = h * 0.30f, playH = h * 0.095f;
+            homeButtons.add(new HomeButton(bx, playY, bw, playH, 0,
+                    "PLAY LINSPORTS", "Start with Tennis  •  or choose a sport below", Gfx.rgb(65, 225, 150)));
+
+            String[] names = {"TENNIS", "BOWLING", "BOXING"};
+            String[] subs = {"Tilt to run, swipe to smash", "Tilt to aim, swipe to throw", "Dodge, guard, punch left/right"};
+            com.linconsole.core.Color[] cols = {
+                    Gfx.rgb(60, 190, 245), Gfx.rgb(255, 190, 60), Gfx.rgb(240, 85, 110)
+            };
+            float cardH = h * 0.095f, gap = h * 0.022f;
+            float y0 = h * 0.455f;
+            for (int i = 0; i < 3; i++) {
+                homeButtons.add(new HomeButton(bx, y0 + i * (cardH + gap), bw, cardH,
+                        i + 1, names[i], subs[i], cols[i]));
+            }
+        }
+
+        private static com.linconsole.core.Font fitFont(GCanvas g, String text, float maxW,
+                                                        int base, boolean bold) {
+            int size = Math.max(10, base);
+            while (size > 10) {
+                com.linconsole.core.Font f = Gfx.font(size, bold);
+                g.setFont(f);
+                if (g.stringWidth(text) <= maxW) return f;
+                size -= 1;
+            }
+            return Gfx.font(10, bold);
+        }
+
+        private float padBottom() { return h * 0.55f; }
+
+        private int homeAt(float x, float y) {
+            if (homeButtons.isEmpty()) layoutHome();
+            for (HomeButton b : homeButtons) {
+                if (b.contains(x, y)) return b.sport;
             }
             return -1;
         }
 
-        private long hitOverlay(float x, float y) {
-            float padB = padBottom();
-            float cy = padB + (h - padB) * 0.54f;
-            float s = Math.min(w / 900f, (h - padB) / 240f);
-            float dSize = Math.min(58 * s, (h - padB) * 0.28f);
-            float dx = w * 0.16f;
-            if (Math.abs(x - dx) < dSize * 1.12f && Math.abs(y - cy) < dSize * 1.12f) {
-                if (Math.abs(x - dx) > Math.abs(y - cy)) return x < dx ? Buttons.BTN_LEFT : Buttons.BTN_RIGHT;
-                return y < cy ? Buttons.BTN_UP : Buttons.BTN_DOWN;
+        private Hit hitOverlay(float x, float y) {
+            if (hits.isEmpty()) layoutOverlay();
+            for (Hit hit : hits) {
+                if (!hit.contains(x, y)) continue;
+                if (hit.kind == Hit.DPAD) {
+                    float dx = x - hit.cx, dy = y - hit.cy;
+                    long bit = Math.abs(dx) > Math.abs(dy)
+                            ? (dx < 0 ? Buttons.BTN_LEFT : Buttons.BTN_RIGHT)
+                            : (dy < 0 ? Buttons.BTN_UP : Buttons.BTN_DOWN);
+                    return new Hit(Hit.BUTTON, hit.cx, hit.cy, hit.r, bit,
+                            bit == Buttons.BTN_UP ? "UP" : (bit == Buttons.BTN_DOWN ? "DOWN"
+                            : (bit == Buttons.BTN_LEFT ? "LEFT" : "RIGHT")), 0);
+                }
+                return hit;
             }
-            float br = Math.min(46 * s, (h - padB) * 0.24f);
-            if (Math.hypot(x - w * 0.74f, y - (cy + br * 0.35f)) < br * 1.25f) return Buttons.BTN_A;
-            if (Math.hypot(x - w * 0.88f, y - (cy - br * 0.35f)) < br * 1.25f) return Buttons.BTN_B;
-            float hr = Math.min(28 * s, (h - padB) * 0.14f);
-            if (Math.hypot(x - w * 0.50f, y - cy) < hr * 1.25f) return Buttons.BTN_HOME;
-            float sr = Math.min(20 * s, (h - padB) * 0.10f);
-            if (Math.hypot(x - w * 0.50f, y - (cy - hr * 2.3f)) < sr * 1.5f) return Buttons.BTN_PLUS;
-            return 0;
+            return null;
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -403,40 +616,43 @@ public final class MobileActivity extends Activity {
             int action = e.getActionMasked(), idx = e.getActionIndex(), pid = e.getPointerId(idx);
             float x = e.getX(idx), y = e.getY(idx);
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                if (activeGame == null) {
-                    int c = cardAt(x, y);
-                    if (c >= 0) launch(c);
+                if (!playing) {
+                    int sp = homeAt(x, y);
+                    if (sp >= 0) startSport(sp == 0 ? TENNIS : sp);
                     return true;
                 }
                 if (y < padBottom()) {
                     Swipe sw = new Swipe();
-                    sw.sx = sw.lx = x; sw.sy = sw.ly = y; sw.st = System.currentTimeMillis(); sw.pad = true;
+                    sw.sx = sw.lx = x; sw.sy = sw.ly = y; sw.st = System.currentTimeMillis();
                     swipes.put(pid, sw);
                     blade.add(new BladePt(x, y));
                 } else {
-                    long bit = hitOverlay(x, y);
-                    if (bit == Buttons.BTN_PLUS) {
+                    Hit hit = hitOverlay(x, y);
+                    if (hit == null) return true;
+                    if (hit.kind == Hit.SOUND) {
                         ctx.setSoundEnabled(!ctx.isSoundEnabled());
                         ctx.sound("menu");
                         return true;
                     }
-                    if (bit == Buttons.BTN_HOME) { goHome(); return true; }
-                    if (bit == 0) bit = Buttons.BTN_A;
-                    heldButtons.put(pid, bit);
-                    if (!pressed.contains(bit)) pressed.add(bit);
+                    if (hit.kind == Hit.HOME) { goHome(); return true; }
+                    if (hit.kind == Hit.SPORT) { startSport(hit.sport); return true; }
+                    if (hit.kind == Hit.RESTART) {
+                        ctx.input().addEvent(new String[]{"RESTART", ""});
+                        ctx.buzzAll(18);
+                        return true;
+                    }
+                    heldButtons.put(pid, hit);
+                    if (hit.bit != 0 && !pressed.contains(hit.bit)) pressed.add(hit.bit);
                     ControllerInput in = ctx.input();
                     in.buttons = buttonMask();
-                    if (bit == Buttons.BTN_A) in.addEvent(new String[]{"A", ""});
-                    else if (bit == Buttons.BTN_B) in.addEvent(new String[]{"B", ""});
-                    else if (bit == Buttons.BTN_UP) in.addEvent(new String[]{"UP", ""});
-                    else if (bit == Buttons.BTN_DOWN) in.addEvent(new String[]{"DOWN", ""});
-                    else if (bit == Buttons.BTN_LEFT) in.addEvent(new String[]{"LEFT", ""});
-                    else if (bit == Buttons.BTN_RIGHT) in.addEvent(new String[]{"RIGHT", ""});
-                    if (bit == Buttons.BTN_A || bit == Buttons.BTN_B) {
-                        String id = activeGame.id();
-                        double nx = x / w, ny = (y - padBottom()) / Math.max(1, h - padBottom());
-                        if ("fruit".equals(id)) in.addMotion("TAP", 0.9, nx, ny);
-                        else if ("sports".equals(id)) in.addMotion("SWING", 0.9, nx, ny);
+                    if (hit.event != null) in.addEvent(new String[]{hit.event, ""});
+                    if (hit.bit == Buttons.BTN_A || hit.bit == Buttons.BTN_B) {
+                        String motion = currentSport == BOWLING ? "THROW"
+                                : (currentSport == BOXING
+                                ? (hit.bit == Buttons.BTN_A ? "PUNCH_L" : "PUNCH_R") : "SWING");
+                        double nx = (x / w) * 2.0 - 1.0;
+                        double ny = ((y - padBottom()) / Math.max(1, h - padBottom())) * 2.0 - 1.0;
+                        in.addMotion(motion, 0.9, nx, ny);
                     }
                     ctx.buzzAll(18);
                 }
@@ -449,15 +665,17 @@ public final class MobileActivity extends Activity {
                     Swipe sw = swipes.get(id);
                     if (sw != null) {
                         blade.add(new BladePt(px, py));
-                        ctx.input().addSlice(sw.lx / w, sw.ly / padBottom(), px / w, py / padBottom());
+                        float padB = padBottom();
+                        ctx.input().addSlice(sw.lx / w, sw.ly / padB, px / w, py / padB);
                         sw.lx = px; sw.ly = py;
+                        trySwipe(sw, px, py, false);
                     } else if (heldButtons.containsKey(id)) {
-                        long bit = hitOverlay(px, py);
-                        long old = heldButtons.get(id);
-                        if (bit != old) {
-                            heldButtons.put(id, bit);
-                            pressed.remove(old);
-                            if (bit != 0 && !pressed.contains(bit)) pressed.add(bit);
+                        Hit hit = hitOverlay(px, py);
+                        Hit old = heldButtons.get(id);
+                        if (hit == null || hit.bit != old.bit) {
+                            heldButtons.put(id, hit);
+                            if (old.bit != 0) pressed.remove(old.bit);
+                            if (hit != null && hit.bit != 0 && !pressed.contains(hit.bit)) pressed.add(hit.bit);
                             ctx.input().buttons = buttonMask();
                         }
                     }
@@ -467,27 +685,47 @@ public final class MobileActivity extends Activity {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
                     || action == MotionEvent.ACTION_CANCEL) {
                 Swipe sw = swipes.remove(pid);
-                if (sw != null) {
-                    float dx = x - sw.sx, dy = y - sw.sy;
-                    double dist = Math.hypot(dx, dy) / Math.max(1, w);
-                    long now = System.currentTimeMillis();
-                    if (dist > 0.09 && now - lastMotion > 110) {
-                        lastMotion = now;
-                        double power = Math.min(1.5, dist * 2.2);
-                        double nx = dx / Math.max(1, w), ny = dy / Math.max(1, padBottom());
-                        String type = motionForSwipe(dx, dy);
-                        ctx.input().addMotion(type, power, nx, ny);
-                        ctx.buzzAll(22);
-                    }
-                }
-                Long bit = heldButtons.remove(pid);
-                if (bit != null) {
-                    pressed.remove(bit);
+                if (sw != null) trySwipe(sw, x, y, true);
+                Hit old = heldButtons.remove(pid);
+                if (old != null && old.bit != 0) {
+                    pressed.remove(old.bit);
                     ctx.input().buttons = buttonMask();
                 }
                 return true;
             }
             return super.onTouchEvent(e);
+        }
+
+        /** Emit a Wii-style motion when a fast swipe is detected (also fires mid-swipe for responsiveness). */
+        private void trySwipe(Swipe sw, float x, float y, boolean released) {
+            long now = System.currentTimeMillis();
+            if (now - lastMotion < 150 || now - sw.st > 900) return;
+            float dx = x - sw.sx, dy = y - sw.sy;
+            float padB = padBottom();
+            double dist = Math.hypot(dx / Math.max(1, w), dy / Math.max(1, padB));
+            double speed = Math.hypot(dx, dy) / Math.max(40, now - sw.st); // px per ms
+            boolean fast = speed > 0.45 && dist > 0.08;
+            if ((!fast && !(released && dist > 0.12)) || dist < 0.07) return;
+            lastMotion = now;
+            double power = Gfx.clamp(dist * 2.4 + speed * 0.35, 0.65, 1.5);
+            double nx = Gfx.clamp(dx / Math.max(1, padB), -1, 1);
+            double ny = Gfx.clamp(dy / Math.max(1, padB), -1, 1);
+            String type = motionForSwipe(dx, dy);
+            ctx.input().addMotion(type, power, nx, ny);
+            ctx.sound("swing");
+            ctx.buzzAll(22);
+        }
+
+        private String motionForSwipe(float dx, float dy) {
+            if (currentSport == BOWLING) return "THROW";
+            if (currentSport == BOXING) return dx < 0 ? "PUNCH_L" : "PUNCH_R";
+            return "SWING";
+        }
+
+        private String motionForShake() {
+            if (currentSport == BOWLING) return "THROW";
+            if (currentSport == BOXING) return filtRoll < 0 ? "PUNCH_L" : "PUNCH_R";
+            return "SWING";
         }
 
         private long buttonMask() {
@@ -496,53 +734,82 @@ public final class MobileActivity extends Activity {
             return m;
         }
 
-        private String motionForSwipe(float dx, float dy) {
-            if (activeGame == null) return "TAP";
-            String id = activeGame.id();
-            if ("fruit".equals(id)) return "SWING";
-            if ("kart".equals(id)) return "SHAKE";
-            if ("sports".equals(id)) {
-                String sport = ctx.hudLine();
-                if (sport.startsWith("BOWLING")) return dy < 0 ? "THROW" : "SWING";
-                if (sport.startsWith("BOXING")) return dx < 0 ? "PUNCH_L" : "PUNCH_R";
-                return "SWING";
-            }
-            return "SWING";
-        }
-
         @Override public void onAccuracyChanged(Sensor s, int a) {}
         @Override public void onSensorChanged(SensorEvent e) {
             try { handleSensor(e); } catch (Exception ignored) {}
         }
 
         private void handleSensor(SensorEvent e) {
-            if (e == null || e.values == null || e.values.length < 3 || activeGame == null) return;
+            if (e == null || e.values == null || e.values.length < 3 || e.sensor == null) return;
+            int type = e.sensor.getType();
+            long now = System.currentTimeMillis();
+            double dt = Math.max(0.008, Math.min(0.1, (now - lastSensorSample) / 1000.0));
+            lastSensorSample = now;
             ControllerInput in = ctx.input();
-            if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-                for (int i = 0; i < 3; i++) grav[i] = grav[i] * 0.85 + e.values[i] * 0.15;
-                in.tiltX = Gfx.clamp(grav[0] / 9.81, -1, 1);
-                in.tiltY = Gfx.clamp(grav[1] / 9.81, -1, 1);
-                in.ax = (float) e.values[0]; in.ay = (float) e.values[1]; in.az = (float) e.values[2];
+
+            if (type == Sensor.TYPE_ACCELEROMETER) {
+                for (int i = 0; i < 3; i++) grav[i] = grav[i] * 0.84 + e.values[i] * 0.16;
+                double gx = grav[0], gy = grav[1], gz = grav[2];
+                // Portrait phone: roll about screen vertical axis, pitch about horizontal axis.
+                double roll = Math.atan2(gx, Math.sqrt(gy * gy + gz * gz));
+                double pitch = Math.atan2(gz, Math.sqrt(gx * gx + gy * gy));
+                filtRoll = filtRoll * 0.82 + roll * 0.18;
+                filtPitch = filtPitch * 0.82 + pitch * 0.18;
+                in.tiltX = Gfx.clamp(filtRoll / 0.65, -1, 1);
+                in.tiltY = Gfx.clamp(filtPitch / 0.65, -1, 1);
+                in.stickX = in.tiltX;
+                in.stickY = in.tiltY;
+                in.ax = e.values[0]; in.ay = e.values[1]; in.az = e.values[2];
+
                 double jerk = Math.hypot(e.values[0] - prevAcc[0],
                         Math.hypot(e.values[1] - prevAcc[1], e.values[2] - prevAcc[2]));
                 prevAcc[0] = e.values[0]; prevAcc[1] = e.values[1]; prevAcc[2] = e.values[2];
-                long now = System.currentTimeMillis();
-                if (jerk > 12 && now - lastShake > 280) {
-                    lastShake = now;
-                    String id = activeGame.id();
-                    String type = "SWING";
-                    if ("kart".equals(id)) type = "SHAKE";
-                    else if ("sports".equals(id)) {
-                        String hud = ctx.hudLine();
-                        if (hud.startsWith("BOWLING")) type = "THROW";
-                        else if (hud.startsWith("BOXING")) type = in.tiltX < 0 ? "PUNCH_L" : "PUNCH_R";
-                    }
-                    in.addMotion(type, Math.min(1.5, jerk / 20.0), in.tiltX, in.tiltY);
-                    ctx.buzzAll(28);
+                if (playing && now - lastShake > 280
+                        && (jerk > 12 || (jerk > 6.5 && angularSpeed > 3.0))) {
+                    emitShake(jerk, in, now);
                 }
-            } else if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-                in.gx = (float) e.values[0]; in.gy = (float) e.values[1]; in.gz = (float) e.values[2];
+            } else if (type == Sensor.TYPE_GYROSCOPE) {
+                gyr[0] = e.values[0]; gyr[1] = e.values[1]; gyr[2] = e.values[2];
+                in.gx = e.values[0]; in.gy = e.values[1]; in.gz = e.values[2];
+                angularSpeed = Math.hypot(gyr[0], Math.hypot(gyr[1], gyr[2]));
+                // Integrate yaw about the phone's vertical axis, low-pass filtered.
+                double dyaw = gyr[1] * dt;
+                filtYaw += dyaw * 0.35;
+                if (filtYaw > Math.PI) filtYaw -= 2 * Math.PI;
+                if (filtYaw < -Math.PI) filtYaw += 2 * Math.PI;
+                if (playing && now - lastShake > 280 && angularSpeed > 7.0) {
+                    emitShake(angularSpeed * 2.0, in, now);
+                }
+            } else if (type == Sensor.TYPE_ROTATION_VECTOR && e.values.length >= 4) {
+                double qw = e.values[0], qx = e.values[1], qy = e.values[2], qz = e.values[3];
+                double yaw = Math.atan2(2 * (qw * qy + qx * qz), 1 - 2 * (qy * qy + qz * qz));
+                // Shortest-arc low-pass filter for yaw
+                double diff = yaw - filtYaw;
+                while (diff > Math.PI) diff -= 2 * Math.PI;
+                while (diff < -Math.PI) diff += 2 * Math.PI;
+                filtYaw += diff * 0.12;
             }
+            in.yaw = filtYaw;
+            setOptional(in, "roll", filtRoll);
+            setOptional(in, "pitch", filtPitch);
+            setOptional(in, "pointerX", Gfx.clamp(filtRoll / 0.55, -1, 1));
+            setOptional(in, "pointerY", Gfx.clamp(-filtPitch / 0.55, -1, 1));
+        }
+
+        /** Feed optional orientation fields when core provides them, with no compile-time dependency. */
+        private static void setOptional(ControllerInput in, String name, double value) {
+            try {
+                java.lang.reflect.Field f = ControllerInput.class.getField(name);
+                if (f.getType() == double.class) f.setDouble(in, value);
+            } catch (Exception ignored) {}
+        }
+
+        private void emitShake(double intensity, ControllerInput in, long now) {
+            lastShake = now;
+            double power = Gfx.clamp(intensity / 20.0 + angularSpeed * 0.04, 0.75, 1.5);
+            in.addMotion(motionForShake(), power, in.tiltX, in.tiltY);
+            ctx.sound("swing");
+            ctx.buzzAll(28);
         }
     }
 }

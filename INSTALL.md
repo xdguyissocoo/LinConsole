@@ -1,38 +1,38 @@
-# LinConsole — Installation & Setup Guide
+# LinConsole 3D LinSports — Installation & Setup Guide
 
-LinConsole ships as **three apps** (plus source and launcher files). Pick the mode you want — you can install both Android apps on the same phone if you like.
+LinConsole is now **LinSports 3D only**: a full 3D Tennis, Bowling and Boxing console for your Linux desktop, controlled by a **vertical Wii-Remote-style Android motion controller**, plus a **phone-only app** that plays the same 3D sports natively on your phone.
 
 | App / file | Runs on | What it does |
 | --- | --- | --- |
-| `LinConsole-Linux.zip` (contains `LinConsole-Desktop.jar`, `run-linconsole.sh`, `LinConsole.desktop`, both APKs) | Linux desktop / laptop / mini-PC | Full-screen console with **Fruit Slice**, **LinSports** (Tennis, Bowling, Boxing) and **Turbo Kart** |
-| `LinConsole-Android.apk` (**LinConsole Remote**) | Android phone (API 21+) | Turns your phone into a Wii-style motion remote for the Linux console over local Wi-Fi/LAN |
-| `LinConsole-Mobile.apk` (**LinConsole Mobile**) | Android phone (API 21+) | **Phone-only mode**: plays all three games entirely on your phone, no PC or pairing required |
+| `LinConsole-Linux.zip` (contains `LinConsole-Desktop.jar`, `run-linconsole.sh`, `LinConsole.desktop`, `INSTALL.md`, both APKs) | Linux desktop / laptop / mini-PC | Full-screen **3D LinSports** console (Tennis, Bowling, Boxing) |
+| `LinConsole-Android.apk` (**LinConsole Remote / Wii Remote**) | Android phone (API 21+, portrait) | Vertical Wii Remote for the Linux console: 3D orientation, IR pointer, tilt, swing/punch/throw motion tracking over local Wi-Fi |
+| `LinConsole-Mobile.apk` (**LinConsole Mobile**) | Android phone (API 21+, portrait) | **Mobile-only mode**: plays the same 3D LinSports natively on your phone, no PC or pairing required |
 
-Download everything from the latest release: https://github.com/xdguyissocoo/LinConsole/releases/latest
+📦 Download everything from https://github.com/xdguyissocoo/LinConsole/releases/latest
 
 ---
 
 ## 1. Requirements
 
-### For the Linux console
-- Linux with a graphical desktop (X11 or Wayland), any modern x86-64 / ARM64 PC
+### Linux console
+- Linux with a graphical desktop (X11 or Wayland), x86-64 / ARM64
 - **Java 8 or newer** (Java 17 recommended):
   - Debian/Ubuntu: `sudo apt update && sudo apt install -y openjdk-17-jre`
   - Fedora: `sudo dnf install -y java-17-openjdk`
   - Arch: `sudo pacman -S jre-openjdk`
-  - Or install a JRE from https://adoptium.net
-  - Check with: `java -version`
-- Same Wi-Fi / Ethernet LAN as the phone (for Remote mode). UDP `17910` and TCP `17911` must be allowed by your local firewall if you use one.
+  - Check: `java -version`
+- Same Wi-Fi / Ethernet LAN as the phone for Remote mode. If you use a firewall, allow **UDP 17910** and **TCP 17911**:
+  - `sudo ufw allow 17910/udp && sudo ufw allow 17911/tcp`
 
-### For the Android apps
+### Android apps
 - Android **5.0 (API 21) or newer**
-- For **LinConsole Remote**: Wi-Fi enabled and connected to the **same network** as the Linux PC
-- For **LinConsole Mobile**: no network or pairing needed (accelerometer + touch; vibration optional)
-- Both APKs are signed with a self-signed release key so Android will ask you to allow *Install unknown apps*.
+- **LinConsole Remote**: Wi-Fi enabled, connected to the **same network** as the Linux PC (not mobile data, not an isolated guest Wi-Fi)
+- **LinConsole Mobile**: no network or pairing needed (touch + accelerometer/gyro; vibration optional)
+- Both APKs are signed with a self-signed release key, so Android asks you to allow *Install unknown apps*.
 
 ---
 
-## 2. Quick install — Console + Phone Remote (recommended TV/living-room setup)
+## 2. Console + vertical Wii Remote (living-room setup)
 
 ### Step 1: Start the Linux console
 ```bash
@@ -41,134 +41,99 @@ cd ~/linconsole
 chmod +x run-linconsole.sh
 ./run-linconsole.sh
 ```
-The console opens in **true full-screen** (no window borders) with a boot splash, three game cards, a pairing panel showing a **6-digit PIN**, the LAN IP, and four controller slots (P1–P4).
+The console opens in **true full-screen** showing the 3D LinSports card, a **6-digit PIN**, your PC's LAN IP(s), and 4 controller slots (P1–P4).
 
-Useful launcher flags/keys:
+Useful keys/flags:
 - `./run-linconsole.sh --name "MY-PC"` — custom console name shown on the phone
-- `F11` toggle fullscreen · `M` mute · `R` new PIN (on Home) · `Ctrl+Q` quit · `Esc` back/exit
+- `1` Tennis · `2` Bowling · `3` Boxing · `Enter` / `A` play · `F11` fullscreen · `M` mute · `R` new PIN (on Home) · `Esc` back/exit · `Ctrl+Q` quit
 
-Tip: you can also double-click `LinConsole.desktop` from a file manager (mark it executable/trusted if prompted).
+> The console logs all detected LAN IPs at startup and displays them in the pairing panel. If the phone can't find the console automatically, type the IP shown there.
 
-### Step 2: Install **LinConsole Remote** on the phone
-**From the ZIP or release page**, copy `LinConsole-Android.apk` to your phone (USB, file share, browser download, etc.), then:
-1. Open the file in your file manager.
-2. If Android blocks it, tap **Settings → Allow from this source** for your file manager/browser and retry.
-3. Tap **Install** → **Open**.
+### Step 2: Install **LinConsole Remote** (vertical Wii Remote)
+Copy `LinConsole-Android.apk` to your phone, open it in your file manager, allow *Install from this source* if prompted, then **Install → Open**.
+Or via ADB: `adb install -r LinConsole-Android.apk`
 
-**Optional via ADB** (phone connected with USB debugging enabled):
-```bash
-adb install -r LinConsole-Android.apk
-```
+Permissions: *Internet / Wi-Fi info*, *Change Wi-Fi multicast state*, *Vibrate*, *Keep screen on*. All communication stays on your local network.
 
-App permissions it needs: *Wi-Fi information* (LAN check), *Vibrate*, *Keep screen on*. All traffic stays on your local network.
+The app is **locked to portrait** and displays a tall **vertical Wii Remote** with:
+- **IR sensor bar** at the top tip (glowing red LEDs)
+- **Live 3D motion-tracking panel**: rotating wireframe of the remote showing roll/pitch/yaw, plus a virtual **IR pointer crosshair** on a mini TV screen
+- **Live swing arc trail** when you swing the phone
+- **Circular Wii D-pad**, **+ / − / HOME**, large **A** button and lower **B** trigger
+- **TENNIS / BOWLING / BOXING** selector — the remote is **only for LinSports 3D**
 
-### Step 3: Pair the phone
-1. Keep the Linux console on the **Home screen** and note the 6-digit PIN in the **PAIR PHONE CONTROLLER** box.
-2. Make sure phone and PC are on the **same Wi-Fi / LAN** (not a guest Wi-Fi with client isolation, and not mobile data).
-3. Open **LinConsole Remote**. Within ~1–2 seconds the discovered console appears in the list as `LINCONSOLE-PC • <PC-IP> (P0/4 connected)`.
-4. **Tap the console row** — it fills in the IP and PIN — then tap **CONNECT**. (Or type the PC IP and 6-digit PIN manually.)
-5. Status turns green: `Paired as P1!`, P1 LED lights up on the virtual remote, and the console logs the connection with a sound.
-6. The phone reconnects automatically using a saved pairing token if the app is reopened. To pair again, press `R` on the Linux console for a fresh PIN.
+### Step 3: Pair (connection troubleshooting built in)
+1. Keep the Linux console on the Home screen and note the **6-digit PIN**.
+2. Ensure phone and PC are on the **same Wi-Fi / LAN** (no VPN, no mobile data, no guest Wi-Fi with AP isolation).
+3. Open **LinConsole Remote**. Discovery now works **both ways**: the console broadcasts beacons on every LAN interface *and* answers `DISCOVER` probes from the phone with a direct unicast reply, so the console should appear within 1–2 seconds as `LINCONSOLE-PC • <PC-IP> (P0/4)`.
+4. **Tap the console row** — it auto-fills the exact IP and PIN — then tap **CONNECT** (or type the IP and PIN manually).
+5. Status turns green: `Paired as P1 • <IP>`, P1 LED lights up on the remote. Pairing tokens are **persisted**, so a brief Wi-Fi drop reconnects automatically without re-entering the PIN.
 
-### Step 4: Play
-Pick a game on the Linux screen with arrows/Enter or click a card — or tap **FRUIT SLICE / LINSPORTS / TURBO KART** on the phone's quick-launch row. Up to **4 phones** can pair at once (P1–P4). The phone shows live HUD text and buzzes on hits.
+**If connect fails:**
+- Status shows the exact reason (e.g. `Wrong PIN`, `All 4 controller slots are in use`, `Timed out connecting to ...`, `Pair failed: ...`).
+- Press `R` on the Linux Home screen for a fresh PIN, then tap **CONNECT** again.
+- Verify the PC IP shown in the pairing panel — a PC with Docker/VPN can have multiple IPs; use a `192.168.x.x` / `10.x.x.x` / `172.16-31.x.x` address that is on the same subnet as the phone's Wi-Fi (`Phone IP:` is shown in the app).
+- Open firewall ports UDP 17910 + TCP 17911.
+- Avoid router AP/client isolation; a phone hotspot shared with the PC also works.
 
----
+### Step 4: Play 3D LinSports
+Choose **TENNIS / BOWLING / BOXING** on the remote (or press `1`/`2`/`3` on the PC/remote). Up to 4 remotes can pair simultaneously (P1–P4).
 
-## 3. Phone-only install — **LinConsole Mobile** (no PC required)
-
-1. Copy `LinConsole-Mobile.apk` from `LinConsole-Linux.zip` or the release page to your phone.
-2. Open it and allow **Install unknown apps** if prompted → **Install** → **Open**.
-   - Or via ADB: `adb install -r LinConsole-Mobile.apk`
-3. The app opens full-screen in landscape with three game cards: **FRUIT SLICE**, **LINSPORTS**, **TURBO KART**.
-4. **Tap any card to play.**
-5. Controls (same games, same physics, same sounds as the console version):
-   - **Upper 62% of screen** = motion / slice pad — swipe fast to slice fruits, swing to hit/throw/punch, shake (or swipe) to drift-boost in Turbo Kart.
-   - **Lower bar** = virtual Wii remote — D-pad (move/aim/steer), **A** and **B** (action/items/sports), **HOME** (back to game menu), **♪** (mute/unmute sound).
-   - **Tilt the phone** for analog steering and aiming (accelerometer; gyro adds shake detection).
-   - Hardware **Back** returns to the Home screen; Back again exits.
-   - Best scores are saved locally on the phone.
-
-No login, no internet permission, no pairing, no PC needed.
-
-### Installing both Android apps
-`LinConsole Remote` (`com.linconsole.controller`) and `LinConsole Mobile` (`com.linconsole.mobile`) are separate apps with separate icons, so both can be installed side by side. Use **Mobile** for solo play anywhere and **Remote** when you want to play on your Linux TV/PC screen.
-
----
-
-## 4. Controls reference
-
-### Fruit Slice (Fruit Ninja-style)
-| Action | Linux + Remote | LinConsole Mobile |
-| --- | --- | --- |
-| Slice fruits | Fast swipe on phone pad, or drag mouse on PC | Fast swipe on upper pad |
-| Wildcard slash | Shake / swing phone, `Space` or `A` on PC | Shake phone or tap `A`/`B` |
-| Restart after Game Over | `A` / `HOME` / `Space` | Swipe or tap `A` |
-
-Slice 2+ fruits in one swipe for a combo bonus. **Avoid bombs** (one bomb ends the game) and don't let fruits fall (3 lives).
-
-### LinSports
-Pick a sport with `1` Tennis, `2` Bowling, `3` Boxing (on the phone: D-pad/Event or swipe; on PC: number keys `1`/`2`/`3`).
-
-| Sport | Tilt / D-pad | Motion / swipe | Buttons |
+| Sport | Tilt / D-pad | Motion tracking / swipe | Buttons |
 | --- | --- | --- | --- |
-| **Tennis** | Move left/right | Swing phone or swipe to hit | `A` / `B` swing (PC: `Space`, `Z`, `X`) |
-| **Bowling** | Aim left/right | Flick upward / swing forward to roll | `A` / `B` roll (PC: `Space`) |
-| **Boxing** | Lean hard to dodge | Swing left/right to punch | `A` left punch, `B` right/guard (PC: `Z` / `X`) |
+| **Tennis** | Tilt / D-pad to run left & right | Swing phone (or swipe) to hit; point remote to aim | `A` / `B` swing (PC: `Space` / `Z` / `X`) |
+| **Bowling** | Tilt to aim left & right | Flick forward / swing phone to roll with curve | `A` / `B` roll (PC: `Space`) |
+| **Boxing** | Lean hard left/right to dodge | Swing left/right (or swipe) to punch | `A` left punch, `B` right/guard (PC: `Z` / `X`, hold `B` to block) |
 
-### Turbo Kart (Mario Kart-style)
-| Action | Linux + Remote | LinConsole Mobile |
-| --- | --- | --- |
-| Steer | Tilt phone, D-pad, or PC arrow keys / `A` `D` | Tilt phone or D-pad |
-| Use item | `A` / tap, or `Space` / `Enter` on PC | `A` / tap |
-| Drift boost | Shake / swing phone when steering | Shake or swipe on upper pad |
-| Brake | `B` / Down | `B` / Down |
-
-3 laps, 6 racers, item boxes (Turbo Boost, Shell, Banana), coins, minimap. Auto-throttle keeps the kart moving.
-
-### Remote app virtual remote (bottom panel)
-D-pad = directions · **A** / **B** = action · **+** = + · **−** = − · **H** = HOME (back to console Home). Tilt bubble level shows phone roll/pitch in real time.
+`HOME` on the remote returns to the console Home screen. The phone vibrates on hits and displays live HUD text from the console.
 
 ---
 
-## 5. Troubleshooting
+## 3. Phone-only mode — **LinConsole Mobile** (no PC required)
 
-**LinConsole Remote crashes immediately on open (fixed in v1.0.1):**
-- Update to the latest APK — v1.0.0 was missing the `CHANGE_WIFI_MULTICAST_STATE` permission required for Wi-Fi multicast discovery. v1.0.1 declares it and guards all sensor/multicast calls.
-- If it still fails, install with `adb logcat -d | grep -i linconsole` and check for a `SecurityException` or `ClassNotFoundException`.
+1. Copy `LinConsole-Mobile.apk` from the release or ZIP to your phone.
+2. Open it, allow *Install unknown apps* if prompted → **Install → Open**.
+   - Or via ADB: `adb install -r LinConsole-Mobile.apk`
+3. The app opens in **portrait** with a 3D LinSports backdrop, a **PLAY LINSPORTS** button and three sport cards: **Tennis / Bowling / Boxing**.
+4. **Tap a sport to play** — the exact same 3D engine, physics, scoring and sounds as the Linux console.
+5. Controls:
+   - **Upper 55%** = motion/swing pad with blade trail + live tilt crosshair: swipe fast to hit/throw/punch.
+   - **Lower 45%** = vertical Wii-Remote-styled panel: circular D-pad, **A** / **B**, **HOME**, sound toggle, plus 1/2/3 sport chips and RESTART.
+   - **Tilt the phone** to move/aim/dodge; accelerometer + gyro + rotation vector drive low-latency motion gestures.
+   - Hardware **Back** returns to the Home screen; Back again exits.
+   - Best scores are saved locally; **LinConsole Mobile has no network permissions at all** (100% offline).
 
-**Phone doesn't see the console in the discovery list:**
-- Verify both devices are on the **same Wi-Fi network**; disable VPN, mobile data, and "Private/DNS" filtering on the phone.
-- Many hotels, cafés and guest networks block device-to-device traffic (AP isolation). Use a home router or a phone hotspot shared by both devices.
-- Check Linux firewall: `sudo ufw allow 17910/udp && sudo ufw allow 17911/tcp` (or equivalent on your distro).
-- You can bypass discovery by typing the PC's LAN IP shown on the Linux Home screen into the **PC IP** field and tapping **CONNECT**.
-- On Android, Wi-Fi multicast requires Wi-Fi to be on; the app acquires a MulticastLock automatically.
-
-**"Pair failed" / wrong PIN:**
-- The PIN changes every time you press `R` on the Linux Home screen, and on every console restart. Use the PIN currently displayed on the TV/PC.
-- Only 4 controllers can pair at once. Disconnect one or restart the console to free a slot.
-- If a stale token exists, tap **DISCONNECT** in the Remote app and re-pair with the PIN.
-
-**"Rejected non-LAN connection" in the Linux log:**
-- The console intentionally only accepts connections from private LAN IPs (192.168.x.x, 10.x.x.x, 172.16–31.x.x). VPNs, loopback and public IPs are refused.
-
-**No sound:**
-- Press `M` on the Linux console (or the **♪** button in LinConsole Mobile) to mute/unmute. On Linux, check that your audio output isn't muted in the OS mixer.
-
-**Phone tilt / motion not responding:**
-- In **LinConsole Remote**, make sure **MOTION: ON** is shown in the bottom bar; tap it to toggle.
-- In **LinConsole Mobile**, shake/swipe also triggers every motion action, so all games remain playable even on devices without a gyroscope.
-- Swiping the pad always works regardless of sensors.
-
-**Console won't go full-screen / wrong resolution:**
-- Press `F11` to toggle fullscreen. On Wayland some desktop environments restrict exclusive fullscreen; windowed mode still works. Use `run-linconsole.sh` from a real graphical session (not SSH without X forwarding).
-
-**Java not found on Linux:**
-- Install a JRE (see Requirements) and re-run `./run-linconsole.sh`.
+Both Android apps (`com.linconsole.controller` and `com.linconsole.mobile`) have separate icons and can be installed side by side.
 
 ---
 
-## 6. Build from source
+## 4. Troubleshooting
+
+**Remote app crashes on open:** fixed in v1.0.1+ — `CHANGE_WIFI_MULTICAST_STATE` declared and all multicast/sensor calls guarded. Update to v1.1.0. For diagnostics: `adb logcat -d | grep -i linconsole`.
+
+**Connect isn't working / console not discovered:**
+- Same Wi-Fi and same subnet; disable VPN / mobile data / private DNS on the phone.
+- Type the exact LAN IP shown in the Linux pairing panel into **PC IP** and the 6-digit **PIN**, then tap **CONNECT** — discovery is optional.
+- Allow UDP 17910 + TCP 17911 in the Linux firewall.
+- If the PC has several network IPs (Docker, VPN, bridge), pick the IP on the same subnet as the phone (`Phone IP: 192.168.x.x` → PC must be `192.168.x.x`).
+- Hotels/cafés often enable AP isolation; use a home router or share the phone's hotspot with the PC.
+- Press `R` on the Linux Home screen to generate a new PIN and retry.
+
+**"Rejected non-LAN connection" in the Linux log:** only private LAN IPs (`10.x`, `192.168.x`, `172.16–31.x`, `169.254.x`, `127.x`) are accepted; a VPN or public IP is refused.
+
+**Motion / pointer not responding:**
+- Ensure **MOTION: ON** in the bottom bar of the Remote app.
+- Grant the app normal Wi-Fi permission so the MulticastLock works.
+- Swiping the motion panel always works even on devices without a gyroscope.
+- Point the phone at the TV to move the IR crosshair; hold it steady and tap the circular D-pad / A / B as needed.
+
+**No sound:** press `M` on Linux or the sound toggle on Mobile; check the OS mixer.
+
+**Fullscreen / resolution:** press `F11` on Linux; on Wayland, exclusive fullscreen may be restricted by the desktop environment, but windowed mode works.
+
+---
+
+## 5. Build from source
 
 Requires JDK 8+, `aapt2`, `d8`, `apksigner`, `keytool`, `zip`, and `android-33.jar`.
 
@@ -176,21 +141,16 @@ Requires JDK 8+, `aapt2`, `d8`, `apksigner`, `keytool`, `zip`, and `android-33.j
 export ANDROID_JAR=/path/to/android-33.jar
 bash build.sh
 ```
-
-This builds:
-- `LinConsole-Desktop.jar` (shared `core` + `desktop` sources)
-- `LinConsole-Android.apk` (Remote: `core` not needed, `android/` sources)
-- `LinConsole-Mobile.apk` (Mobile: `core` + `mobile/` sources)
-- `LinConsole-Linux.zip`, `release/LinConsole-Source.zip`, and copies to `release/`
-
+Builds `LinConsole-Desktop.jar` (`core/` + `desktop/`), `LinConsole-Android.apk` (`android/`), `LinConsole-Mobile.apk` (`core/` + `mobile/`), `LinConsole-Linux.zip`, and `release/*`.
 Individual builds: `cd android && bash build.sh` or `cd mobile && bash build.sh`.
-Both Android build scripts generate a release keystore in their `keystore/` folder if one doesn't exist — back it up if you plan to sign future updates with the same key (Android requires matching signatures for in-place upgrades).
+Both Android build scripts create a release keystore in `keystore/` if missing — back it up for signed upgrades.
 
 ---
 
-## 7. Network & privacy
+## 6. Network & privacy
 
-- **UDP 17910**: console broadcasts `BEACON` (name, port, device ID, PIN, active game, used slots) ~every 1.2 s.
-- **TCP 17911**: `PAIR` with 6-digit PIN → random session token → `JOIN` / `STATE` / `MOTION` / `SLICE` / `EVENT` / `PING`; console replies `HUD`, `LAUNCH`, `BUZZ`.
-- **LinConsole Mobile** requires **no network permissions at all** — it is 100% offline.
-- No cloud services, telemetry, ads, or accounts. Use on your own trusted local network.
+- **UDP 17910**: console broadcasts `BEACON` on all LAN interfaces every 1.2s and answers phone `DISCOVER` probes with a unicast `BEACON`.
+- **TCP 17911**: `PAIR|deviceId|nickname|pin` → random reconnect token → `JOIN` / `STATE` (tilt, orientation, virtual IR pointer, accel, gyro, buttons) / `MOTION` / `SLICE` / `EVENT` / `PING`; console replies `HUD`, `LAUNCH`, `BUZZ`.
+- Pairing tokens are kept for up to 30 minutes for automatic reconnect; PIN can be rotated anytime with `R`.
+- **LinConsole Mobile requires no network permissions** — fully offline.
+- No cloud, telemetry, ads, or accounts. Local network only.

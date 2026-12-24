@@ -23,7 +23,9 @@ public class ControllerInput {
 
     public final int slot;
     public volatile boolean connected = true;
-    public volatile double tiltX, tiltY, yaw;
+    public volatile double tiltX, tiltY, yaw, roll, pitch;
+    /** Virtual Wii IR pointer position on the TV (-1..1), derived from phone orientation. */
+    public volatile double pointerX, pointerY;
     public volatile double ax, ay, az;
     public volatile double gx, gy, gz;
     public volatile double stickX, stickY;
@@ -37,7 +39,8 @@ public class ControllerInput {
     public ControllerInput(int slot) { this.slot = slot; }
 
     public synchronized void reset() {
-        this.tiltX = this.tiltY = this.yaw = 0;
+        this.tiltX = this.tiltY = this.yaw = this.roll = this.pitch = 0;
+        this.pointerX = this.pointerY = 0;
         this.ax = 0; this.ay = 9.81; this.az = 0;
         this.gx = this.gy = this.gz = 0;
         this.stickX = this.stickY = 0;
@@ -59,13 +62,23 @@ public class ControllerInput {
     public synchronized void updateState(double tiltX, double tiltY, double yaw,
                                          double ax, double ay, double az,
                                          double gx, double gy, double gz,
-                                         double stickX, double stickY, long buttons) {
+                                         double stickX, double stickY, long buttons,
+                                         double pointerX, double pointerY, double roll, double pitch) {
         this.tiltX = tiltX; this.tiltY = tiltY; this.yaw = yaw;
+        this.pointerX = pointerX; this.pointerY = pointerY;
+        this.roll = roll; this.pitch = pitch;
         this.ax = ax; this.ay = ay; this.az = az;
         this.gx = gx; this.gy = gy; this.gz = gz;
         this.stickX = stickX; this.stickY = stickY;
         this.prevButtons = this.buttons;
         this.buttons = buttons;
+    }
+
+    public synchronized void updateState(double tiltX, double tiltY, double yaw,
+                                         double ax, double ay, double az,
+                                         double gx, double gy, double gz,
+                                         double stickX, double stickY, long buttons) {
+        updateState(tiltX, tiltY, yaw, ax, ay, az, gx, gy, gz, stickX, stickY, buttons, 0, 0, 0, 0);
     }
 
     public synchronized void addSlice(double x1, double y1, double x2, double y2) {

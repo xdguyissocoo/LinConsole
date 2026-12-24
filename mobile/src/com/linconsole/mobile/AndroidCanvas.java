@@ -101,16 +101,21 @@ public final class AndroidCanvas implements GCanvas {
         c.drawText(s, x, y, text);
     }
 
-    /** Wraps create() so dispose() calls restore() on the underlying Android Canvas. */
+    /** Wraps create() so dispose() calls restore() on the underlying Android Canvas exactly once. */
     private static final class SubCanvas implements GCanvas {
         private final AndroidCanvas parent;
+        private boolean disposed;
         SubCanvas(AndroidCanvas parent) { this.parent = parent; }
         @Override public int width() { return parent.width(); }
         @Override public int height() { return parent.height(); }
         @Override public void save() { parent.save(); }
         @Override public void restore() { parent.restore(); }
         @Override public GCanvas create() { return parent.create(); }
-        @Override public void dispose() { parent.restore(); }
+        @Override public void dispose() {
+            if (disposed) return;
+            disposed = true;
+            parent.restore();
+        }
         @Override public void translate(double dx, double dy) { parent.translate(dx, dy); }
         @Override public void rotate(double radians) { parent.rotate(radians); }
         @Override public void setColor(Color color) { parent.setColor(color); }
